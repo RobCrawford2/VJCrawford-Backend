@@ -206,7 +206,7 @@ export function ChildrenCard({ matter, onChanged }) {
     await attempt(() => api.deleteChild(matter.id, c.id), onChanged, "Couldn't remove that.");
   }
   return (
-    <div className="ac-card">
+    <div className="ac-card" id="children">
       <h3><Baby size={12} /> Children</h3>
       {children.length === 0 && form !== "new" && <p className="ac-muted" style={{ marginTop: 0 }}>No children recorded.</p>}
       {children.map((c) => (form && form.id === c.id ? (

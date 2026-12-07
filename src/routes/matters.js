@@ -23,6 +23,9 @@ const { ensureFolders } = require("./folders");
 const { privateClientDetail } = require("./privateClient");
 const { familyDetail } = require("./family");
 const { practiceDetail } = require("./lists");
+const { searchOrdersFor } = require("./searchOrders");
+const { PRECEDENTS } = require("../reports/letters");
+const { vatPercent, precedentWording, precedentReviewWarning } = require("../services/compliance");
 const { addStageTasks, standardTasksFor } = require("../utils/stageTasks");
 const { detailFieldsFor } = require("../config/matterDetails");
 
@@ -120,6 +123,7 @@ async function loadMatterDetail(matterId, user) {
     standardTasks: standardTasksFor(matter.rows[0].type),
     ...(matter.rows[0].department === "private_client" ? await privateClientDetail(matter.rows[0]) : {}),
     ...(matter.rows[0].department === "family" ? await familyDetail(matter.rows[0]) : {}),
+    ...(matter.rows[0].department === "conveyancing" ? { searchOrders: await searchOrdersFor(matterId) } : {}),
     ...(await practiceDetail(matter.rows[0])),
   };
 }
@@ -712,13 +716,24 @@ router.get(
       query(`SELECT name FROM firms WHERE id = $1`, [req.user.firmId]),
     ]);
     const m = matter.rows[0];
+    const isPrecedent = !!PRECEDENTS[req.params.template];
+    const [vat, wording, reviewWarning] = await Promise.all([
+      vatPercent(req.user.firmId),
+      isPrecedent ? precedentWording(req.user.firmId, req.params.template) : null,
+      isPrecedent ? precedentReviewWarning(req.user.firmId, req.params.template) : null,
+    ]);
     const doc = await buildDocument(req.params.template, {
       matter: m,
       firm: firm.rows[0],
       feeEarner: m.fee_earner_name || null,
       supervisor: m.supervisor_name || null,
+      vatPercent: vat,
+      wording: wording && !wording.isStandard ? wording : null,
+      reviewWarning,
     });
-    await logActivity({ query }, req.params.id, req.user.id, "doc", `${doc.title} draft generated`);
+    // Record which wording was used, so a file shows what was sent even after the precedent changes.
+    const which = wording ? (wording.isStandard ? " (standard wording)" : ` (firm wording, version ${wording.version})`) : "";
+    await logActivity({ query }, req.params.id, req.user.id, "doc", `${doc.title} draft generated${which}`);
 
     const fileName = `${doc.title} - ${m.reference}.docx`;
     res.set({
@@ -726,6 +741,7 @@ router.get(
       "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
       "Cache-Control": "private, no-store",
     });
+    if (reviewWarning) res.set("X-Precedent-Review-Overdue", "1");
     res.send(doc.buffer);
   })
 );

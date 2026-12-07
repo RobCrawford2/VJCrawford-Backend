@@ -15,7 +15,8 @@ const app = express();
 // depend on — otherwise every request looks like it came from the proxy.
 app.set("trust proxy", 1);
 
-app.use(express.json({ limit: "2mb" }));
+// Keep the raw body too: search providers' notifications are checked against it.
+app.use(express.json({ limit: "2mb", verify: (req, res, buf) => { req.rawBody = buf; } }));
 // ?a=1&a=2 arrives as an array, and ?a[b]=1 as an object; routes expect
 // plain text, so keep the first value and drop anything nested.
 app.use((req, _res, next) => {
@@ -29,6 +30,8 @@ app.use(
   cors({
     origin: (process.env.CORS_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean),
     credentials: true,
+    // Lets the screens warn when a drafted letter's precedent is overdue for review.
+    exposedHeaders: ["X-Precedent-Review-Overdue"],
   })
 );
 
@@ -70,8 +73,12 @@ app.use("/matters", require("./routes/privateClient").matterRouter);
 app.use("/matters", require("./routes/details").router);
 app.use("/matters", require("./routes/family").router);
 app.use("/matters", require("./routes/lists").router);
+app.use("/matters", require("./routes/searchOrders").matterRouter);
+app.use("/search-orders", require("./routes/searchOrders").firmRouter);
+app.use("/integrations", require("./routes/searchOrders").webhookRouter);
 app.use("/safe-custody", require("./routes/privateClient").custodyRouter);
 app.use("/time", require("./routes/billing").timeRouter);
+app.use("/compliance", require("./routes/compliance"));
 
 app.use((req, res) => {
   res.status(404).json({ error: "Not found." });

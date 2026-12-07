@@ -3,6 +3,8 @@ const { query } = require("../db");
 const asyncHandler = require("../utils/asyncHandler");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { AREAS, AREA_BY_KEY } = require("../config/areas");
+const { providerList, PROVIDERS } = require("../integrations/searchProviders");
+const { calculationFigures } = require("../services/compliance");
 
 /** Each switched-on department's standard document folders (the firm's own list, or the default). */
 async function folderTemplates(firmId, departments) {
@@ -42,13 +44,16 @@ router.use(requireAuth);
 router.get(
   "/",
   asyncHandler(async (req, res) => {
-    const result = await query(`SELECT name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks FROM firms WHERE id = $1`, [req.user.firmId]);
+    const result = await query(`SELECT name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider FROM firms WHERE id = $1`, [req.user.firmId]);
     if (!result.rows.length) return res.status(404).json({ error: "Firm not found." });
     const departments = await firmDepartments(req.user.firmId);
     res.json({
       ...result.rows[0],
       departments,
       folderTemplates: await folderTemplates(req.user.firmId, departments),
+      searchProviders: providerList(),
+      // Legal figures the screens calculate with (VAT rate, SDLT rates) — see Precedents & legal figures.
+      figures: await calculationFigures(req.user.firmId),
       // Every department the system supports, with its matter types and stages.
       areas: AREAS.map(({ key, name, prefix, types, stages, typeStages, typeStageHints, deadlines, defaultFunding }) =>
         ({ key, name, prefix, types, stages, typeStages, typeStageHints, deadlines, defaultFunding })),
@@ -61,7 +66,7 @@ router.patch(
   "/",
   requireRole("admin"),
   asyncHandler(async (req, res) => {
-    const { domain, staleDays, requireStageSignoff, dictationEnabled, requireExchangeChecks, departments, folderTemplate } = req.body;
+    const { domain, staleDays, requireStageSignoff, dictationEnabled, requireExchangeChecks, departments, folderTemplate, searchProvider } = req.body;
     if (folderTemplate !== undefined) {
       // { department, folders: [...] } sets that department's standard folders; folders: null goes back to the default.
       const dept = folderTemplate && folderTemplate.department;
@@ -116,17 +121,22 @@ router.patch(
       if (typeof requireExchangeChecks !== "boolean") return res.status(400).json({ error: "requireExchangeChecks must be true or false." });
       params.push(requireExchangeChecks); setClauses.push(`require_exchange_checks = $${params.length}`);
     }
+    if (searchProvider !== undefined) {
+      // null = order searches by hand; otherwise one of the providers (it may not be connected yet).
+      if (searchProvider !== null && !Object.hasOwn(PROVIDERS, searchProvider)) return res.status(400).json({ error: "Unknown search provider." });
+      params.push(searchProvider); setClauses.push(`search_provider = $${params.length}`);
+    }
     if (!setClauses.length && departments === undefined && folderTemplate === undefined) return res.status(400).json({ error: "No recognised fields to update." });
 
     params.push(req.user.firmId);
     const result = await query(
       setClauses.length
-        ? `UPDATE firms SET ${setClauses.join(", ")} WHERE id = $${params.length} RETURNING name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks`
-        : `SELECT name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks FROM firms WHERE id = $1`,
+        ? `UPDATE firms SET ${setClauses.join(", ")} WHERE id = $${params.length} RETURNING name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider`
+        : `SELECT name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider FROM firms WHERE id = $1`,
       params
     );
     const current = await firmDepartments(req.user.firmId);
-    res.json({ ...result.rows[0], departments: current, folderTemplates: await folderTemplates(req.user.firmId, current) });
+    res.json({ ...result.rows[0], departments: current, folderTemplates: await folderTemplates(req.user.firmId, current), searchProviders: providerList() });
   })
 );
 

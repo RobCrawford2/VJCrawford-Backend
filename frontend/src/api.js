@@ -36,7 +36,12 @@ async function request(path, { method = "GET", body, formData, skipAuth = false,
   }
 
   if (res.status === 204) return null;
-  if (blob && res.ok) return res.blob();
+  if (blob && res.ok) {
+    const b = await res.blob();
+    // Drafted letters: the precedent is overdue for its review against current law.
+    b.reviewOverdue = res.headers.get("X-Precedent-Review-Overdue") === "1";
+    return b;
+  }
 
   let data;
   try {
@@ -70,6 +75,16 @@ export const api = {
   getReportOnTitle: (id) => request(`/matters/${id}/report-on-title`, { blob: true }),
   getDocumentTemplates: () => request("/matters/document-templates"),
   generateDocument: (id, template) => request(`/matters/${id}/generate/${template}`, { blob: true }),
+  // Precedents & legal figures (keeping standard documents in line with the law)
+  getCompliance: () => request("/compliance"),
+  getReviewsDue: (mine = true) => request(`/compliance/reviews-due${mine ? "?mine=true" : ""}`),
+  getPrecedent: (key) => request(`/compliance/precedents/${key}`),
+  savePrecedent: (key, data) => request(`/compliance/precedents/${key}`, { method: "PUT", body: data }),
+  precedentToStandard: (key, changeNote) => request(`/compliance/precedents/${key}/standard`, { method: "POST", body: { changeNote } }),
+  addFigure: (data) => request("/compliance/figures", { method: "POST", body: data }),
+  saveFigure: (key, data) => request(`/compliance/figures/${key}`, { method: "POST", body: data }),
+  markReviewed: (kind, key, note) => request(`/compliance/review/${kind}/${key}`, { method: "POST", body: { note } }),
+  updateComplianceItem: (kind, key, data) => request(`/compliance/items/${kind}/${key}`, { method: "PATCH", body: data }),
   addBankDetails: (id, details) => request(`/matters/${id}/bank-details`, { method: "POST", body: details }),
   verifyBankDetails: (id, bankId, method, note) => request(`/matters/${id}/bank-details/${bankId}/verify`, { method: "POST", body: { method, note } }),
   createMatter: (payload) => request("/matters", { method: "POST", body: payload }),
@@ -92,6 +107,11 @@ export const api = {
   getDocumentFile: (id, documentId) => request(`/matters/${id}/documents/${documentId}/file`, { blob: true }),
   // Wills, Trusts & Probate
   updateDetails: (id, details) => request(`/matters/${id}/details`, { method: "PATCH", body: details }),
+  // Ordering searches through the firm's search provider
+  getSearchProvider: () => request("/search-orders/provider"),
+  orderSearches: (id, codes) => request(`/matters/${id}/search-orders`, { method: "POST", body: { codes } }),
+  refreshSearchOrder: (id, orderId) => request(`/matters/${id}/search-orders/${orderId}/refresh`, { method: "POST" }),
+  simulateSearchOrder: (id, orderId) => request(`/matters/${id}/search-orders/${orderId}/simulate`, { method: "POST" }),
   // Lists kept on a matter (offers, schedule of loss, charges…)
   addListItem: (id, list, item) => request(`/matters/${id}/lists/${list}`, { method: "POST", body: item }),
   updateListItem: (id, list, itemId, patch) => request(`/matters/${id}/lists/${list}/${itemId}`, { method: "PATCH", body: patch }),

@@ -20,7 +20,7 @@ const { matterVisibilityClause } = require("../utils/permissions");
 const { ukToday } = require("../utils/dates");
 const { buildBill } = require("../reports/bill");
 
-const VAT_RATE = 0.2;
+const { vatPercent } = require("../services/compliance");
 const ACTIVITIES = ["Attendance (meeting)", "Telephone call", "Letter / email out", "Perusal / reading", "Drafting", "Research", "Court / hearing", "Travel / waiting", "Preparation", "Other"];
 const round2 = (n) => Math.round(n * 100) / 100;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -234,11 +234,12 @@ matterRouter.post(
       }
       const profit = round2(override !== undefined && override !== null ? Number(override) : timeValue);
       const disbTotal = disbursements.reduce((t, d) => t + d.amount, 0);
-      const vat = round2((profit + disbursements.filter((d) => d.vat).reduce((t, d) => t + d.amount, 0)) * VAT_RATE);
+      const rate = await vatPercent(req.user.firmId, client_);
+      const vat = round2((profit + disbursements.filter((d) => d.vat).reduce((t, d) => t + d.amount, 0)) * (rate / 100));
       const bill = (await client_.query(
-        `INSERT INTO bills (firm_id, matter_id, profit_costs, disbursements, vat, total, narrative, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [req.user.firmId, m.id, profit, JSON.stringify(disbursements), vat, round2(profit + disbTotal + vat), String(req.body.narrative || "").trim(), req.user.id]
+        `INSERT INTO bills (firm_id, matter_id, profit_costs, disbursements, vat, total, narrative, created_by, vat_rate)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+        [req.user.firmId, m.id, profit, JSON.stringify(disbursements), vat, round2(profit + disbTotal + vat), String(req.body.narrative || "").trim(), req.user.id, rate]
       )).rows[0];
       if (ids.length) await client_.query(`UPDATE time_entries SET bill_id = $1 WHERE id = ANY($2::uuid[])`, [bill.id, ids]);
       await log(client_, m.id, req.user.id, `Draft bill prepared: ${money(bill.total)} including VAT${ids.length ? ` (${ids.length} time entr${ids.length === 1 ? "y" : "ies"})` : ""}`);

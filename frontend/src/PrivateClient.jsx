@@ -430,7 +430,7 @@ export function SafeCustodyCard({ matter, onChanged }) {
   const d = matter.details || {};
   const person = d.testator || d.donor || d.settlor || d.deceasedName || matter.client;
   return (
-    <div className="ac-card">
+    <div className="ac-card" id="safe-custody">
       <h3><Archive size={12} /> Safe custody</h3>
       {entries.length === 0 && !adding && <p className="ac-muted" style={{ marginTop: 0 }}>No originals from this matter are held.</p>}
       {entries.map((e) => <CustodyRow key={e.id} entry={e} onChanged={onChanged} />)}
