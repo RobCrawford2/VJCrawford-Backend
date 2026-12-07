@@ -7,7 +7,8 @@
  * duplicate anything. Tasks already on the file with the same wording are
  * skipped. Each task goes to the person who usually does it — the fee
  * earner, or their assistant / secretary — or the fee earner if there's
- * nobody in that role.
+ * nobody in that role. A file with no fee earner gives them to whoever
+ * opened it or moved it on, so they're never left in nobody's list.
  */
 const { STANDARD_TASKS } = require("../config/standardTasks");
 const { stagesFor } = require("../config/areas");
@@ -17,9 +18,13 @@ function standardTasksFor(type) {
   return (Object.hasOwn(STANDARD_TASKS, type) && STANDARD_TASKS[type]) || {};
 }
 
-/** Whoever usually does a role on this matter: the fee earner's assistant / secretary, else the fee earner. */
-async function assigneeFor(db, matter, role) {
-  if (!matter.fee_earner_id) return null;
+/**
+ * Whoever usually does a role on this matter: the fee earner's assistant /
+ * secretary, else the fee earner; with no fee earner, the person who
+ * brought the matter to this stage (`fallbackUserId`).
+ */
+async function assigneeFor(db, matter, role, fallbackUserId) {
+  if (!matter.fee_earner_id) return fallbackUserId || null;
   if (role === "assistant" || role === "secretary") {
     const order = role === "secretary" ? ["secretary", "assistant"] : ["assistant", "secretary"];
     const r = await db.query(
@@ -60,7 +65,7 @@ async function addStageTasks(db, matterId, userId, stageIndex = null) {
   const added = [];
   for (const [description, role] of list) {
     if (existing.has(description.toLowerCase())) continue;
-    const assignee = await assigneeFor(db, m, role);
+    const assignee = await assigneeFor(db, m, role, userId);
     const r = await db.query(
       `INSERT INTO tasks (matter_id, description, status, created_by, assigned_to, stage_index)
        VALUES ($1,$2,'Open',$3,$4,$5) RETURNING *`,

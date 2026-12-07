@@ -1802,4 +1802,11 @@ test("stage tasks: each stage's standard tasks are added when the matter reaches
 
   // Moving with open tasks is allowed (the screen warns first).
   assert.equal((await request(app).post(`/matters/${created.id}/stage`).set(sarah).send({ stageIndex: 2 })).status, 200);
+
+  // A file with no fee earner: the tasks go to whoever opened it, not to nobody.
+  const noFeeEarner = (await request(app).post("/matters").set(david).send({ address: "4 Admin Row", client: "Ada Admin", type: "Purchase", conflictNote: "Checked" })).body;
+  const opened = (await request(app).get(`/matters/${noFeeEarner.id}`).set(david)).body;
+  assert.equal(opened.fee_earner_id, null);
+  assert.ok(opened.tasks.length > 0 && opened.tasks.every((t) => t.assigned_to === id("David Okonkwo")));
+  assert.ok((await request(app).get("/tasks?mine=true").set(david)).body.some((t) => t.matter_id === noFeeEarner.id));
 });
