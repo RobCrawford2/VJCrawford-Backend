@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Scale } from "lucide-react";
 import { api, setAuthToken } from "./api";
-import { APP_NAME } from "./brand";
+import { APP_NAME, APP_TAGLINE } from "./brand";
 
 export default function Login({ onLoggedIn }) {
   const [email, setEmail] = useState("");
@@ -35,7 +35,7 @@ export default function Login({ onLoggedIn }) {
           <div style={styles.mark}><Scale size={18} color="#ab8a44" /></div>
           <div>
             <div style={styles.firmName}>{APP_NAME}</div>
-            <div style={styles.tag}>Case Management</div>
+            {APP_TAGLINE && <div style={styles.tag}>{APP_TAGLINE}</div>}
           </div>
         </div>
 

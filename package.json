@@ -1,7 +1,7 @@
 {
-  "name": "vjcrawford-law-api",
+  "name": "crawford-case-management-api",
   "version": "0.1.0",
-  "description": "Backend API for V J Crawford Law's case management system.",
+  "description": "Backend API for Crawford Case Management, a case management system for law firms.",
   "private": true,
   "main": "src/server.js",
   "scripts": {
@@ -26,6 +26,7 @@
     "node": ">=18"
   },
   "devDependencies": {
+    "jszip": "^3.10.2",
     "supertest": "^7.3.1"
   }
 }

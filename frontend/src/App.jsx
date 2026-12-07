@@ -1725,9 +1725,11 @@ export default function App() {
         .ac-topbtn { display: inline-flex; align-items: center; gap: 6px; position: relative; font-size: 12.5px; font-weight: 600; color: var(--ink-soft); padding: 5px 8px; }
         .ac-topbtn .ac-badge { position: static; margin-left: 1px; }
         @media (max-width: 1560px) { .ac-topstats, .ac-brand span.tag { display: none; } }
-        .ac-brand h1, .ac-account-name, .ac-account-btn { white-space: nowrap; }
-        @media (max-width: 1360px) { .ac-account-btn span { display: none; } }
-        @media (max-width: 1150px) { .ac-topbtn .lbl { display: none; } }
+        .ac-brand h1, .ac-account-name, .ac-account-btn, .ac-topbtn { white-space: nowrap; }
+        .ac-brand { margin-right: 16px; }
+        @media (max-width: 1560px) { .ac-account-btn span { display: none; } }
+        /* Below this width the top buttons show icons only (names in their tooltips). */
+        @media (max-width: 1320px) { .ac-topbtn .lbl { display: none; } }
         .ac-card-edit {
           position: absolute; top: 12px; right: 14px; display: inline-flex; align-items: center; gap: 4px;
           background: none; border: 1px solid transparent; border-radius: 3px; padding: 2px 7px; font-size: 11.5px; color: var(--slate);
@@ -2167,7 +2169,7 @@ export default function App() {
       <div className="ac-topbar">
         <div className="ac-brand">
           <div className="ac-brand-mark"><Scale size={16} /></div>
-          <h1>{APP_NAME}<span className="tag">{APP_TAGLINE}</span></h1>
+          <h1>{APP_NAME}{APP_TAGLINE && <span className="tag">{APP_TAGLINE}</span>}</h1>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
           <button className="ac-iconbtn ac-topbtn" onClick={() => setShowTasksPanel(true)} title="Tasks & reminders">
@@ -4587,7 +4589,7 @@ function OutlookConsentModal({ onCancel, onApprove }) {
           In production, this would redirect to your Microsoft 365 sign-in and consent screen. This demo simulates that step so you can see the intended flow.
         </p>
         <div style={{ background: "var(--paper)", border: "1px solid var(--line)", borderRadius: 8, padding: 14, margin: "14px 0" }}>
-          <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>{APP_NAME}'s case management system is requesting permission to:</div>
+          <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>{APP_NAME} is requesting permission to:</div>
           {[
             "Read mail in mailboxes this app is given access to",
             "Send mail as the signed-in firm mailbox",
