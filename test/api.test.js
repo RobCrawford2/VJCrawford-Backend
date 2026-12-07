@@ -680,11 +680,13 @@ test("tasks can be assigned to staff who can see the matter, edited, and listed 
   assert.equal(row.assigned_to_name, "Sarah Ncube");
   assert.ok(detail.activity.some((a) => a.text.includes("assigned to Sarah Ncube") && a.text.includes("due 2026-10-15")));
 
-  // My tasks for Jess = just "Order searches"; Sarah's include the two of hers; admin's "all" includes everything
+  // My tasks for Jess include "Order searches" (alongside stage tasks given to her automatically); Sarah's include hers; admin's "all" includes everything
   const jess = { Authorization: `Bearer ${(await request(app).post("/auth/login").send({ email: "jess@vjcrawfordlaw.co.uk", password: "password123" })).body.token}` };
   const jessMine = (await request(app).get("/tasks?mine=true").set(jess)).body;
-  assert.deepEqual(jessMine.map((x) => x.description), ["Order searches"]);
-  assert.equal(jessMine[0].reference, matter.reference);
+  const searchesTask = jessMine.find((x) => x.description === "Order searches");
+  assert.ok(searchesTask);
+  assert.equal(searchesTask.reference, matter.reference);
+  assert.ok(!jessMine.some((x) => x.description === "Review title" || x.description === "Unassigned one"));
   const sarahMine = (await request(app).get("/tasks?mine=true").set(sarah)).body.map((x) => x.description);
   assert.ok(sarahMine.includes("Send client care letter") && sarahMine.includes("Review title"));
   const all = (await request(app).get("/tasks").set(david)).body.map((x) => x.description);
@@ -1762,4 +1764,42 @@ test("conveyancing sales: own stage names lined up with purchases; exchange need
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.valid, 2);
   assert.deepEqual(res.body.errors, []);
+});
+
+test("stage tasks: each stage's standard tasks are added when the matter reaches it, once, to the usual person", async () => {
+  const sarah = { Authorization: `Bearer ${await tokenFor("sarah")}` };
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const users = (await request(app).get("/users").set(david)).body;
+  const id = (name) => users.find((u) => u.name === name).id;
+  const created = (await request(app).post("/matters").set(sarah)
+    .send({ address: "3 Task Lane", client: "Tia Tasker", type: "Purchase", feeEarnerId: id("Sarah Ncube"), conflictNote: "Checked" })).body;
+
+  // Opened at Instructed: that stage's tasks are on the file, tagged with the stage; secretary work goes to Jess (Sarah has no secretary).
+  let m = (await request(app).get(`/matters/${created.id}`).set(sarah)).body;
+  const stage0 = m.tasks.filter((t) => t.stage_index === 0);
+  assert.equal(stage0.length, m.standardTasks["0"].length);
+  assert.ok(stage0.every((t) => t.status === "Open"));
+  assert.equal(stage0.find((t) => t.description.startsWith("Send client care letter")).assigned_to, id("Jess Taylor"));
+  assert.ok(m.activity.some((a) => /tasks? added for Instructed/.test(a.text)));
+
+  // Moving on adds the next stage's tasks; going back and forward again doesn't duplicate; a deleted task doesn't come back.
+  await request(app).post(`/matters/${created.id}/stage`).set(sarah).send({ stageIndex: 1 });
+  m = (await request(app).get(`/matters/${created.id}`).set(sarah)).body;
+  const stage1 = m.tasks.filter((t) => t.stage_index === 1);
+  assert.equal(stage1.length, m.standardTasks["1"].length);
+  assert.equal(stage1.find((t) => t.description.startsWith("Complete AML risk assessment")).assigned_to, id("Sarah Ncube"));
+  await request(app).delete(`/matters/${created.id}/tasks/${stage1[0].id}`).set(sarah);
+  await request(app).post(`/matters/${created.id}/stage`).set(sarah).send({ stageIndex: 0 });
+  await request(app).post(`/matters/${created.id}/stage`).set(sarah).send({ stageIndex: 1 });
+  m = (await request(app).get(`/matters/${created.id}`).set(sarah)).body;
+  assert.equal(m.tasks.filter((t) => t.stage_index === 1).length, stage1.length - 1);
+  assert.equal(m.tasks.filter((t) => t.stage_index === 0).length, stage0.length);
+
+  // A task added by hand can be tied to a stage; a stage the matter doesn't have is refused.
+  const own = await request(app).post(`/matters/${created.id}/tasks`).set(sarah).send({ description: "Call the agent", stageIndex: 1 });
+  assert.equal(own.body.stage_index, 1);
+  assert.equal((await request(app).post(`/matters/${created.id}/tasks`).set(sarah).send({ description: "x", stageIndex: 40 })).status, 400);
+
+  // Moving with open tasks is allowed (the screen warns first).
+  assert.equal((await request(app).post(`/matters/${created.id}/stage`).set(sarah).send({ stageIndex: 2 })).status, 200);
 });
