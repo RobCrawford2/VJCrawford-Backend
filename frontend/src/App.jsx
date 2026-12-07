@@ -22,6 +22,7 @@ import { DetailsCard, ConfidentialBanner } from "./Details";
 import { AssetScheduleTab, ChildrenCard, DivorceDatesCard } from "./Family";
 import { familyAttention } from "./familyCalc";
 import { InsightCards, ListTab, listIcon } from "./Practice";
+import { taskAction } from "./taskActions";
 import { TimeTab, TimesheetPanel, TimerChip, RecordTimerModal, FUNDING_LABELS } from "./Billing";
 import { api, setAuthToken, getStoredToken, setUnauthorizedHandler } from "./api";
 import { adaptMatter, adaptTaskRow, userName, toApiNewMatter, toApiMatterPatch } from "./adapters";
@@ -532,6 +533,8 @@ export default function App() {
   const [showStaff, setShowStaff] = useState(false);
   const [showUndertakings, setShowUndertakings] = useState(false);
   const [showSafeCustody, setShowSafeCustody] = useState(false);
+  // A task picked in the firm-wide task list: the matter opens where it's done (see MatterDetail).
+  const [pendingTask, setPendingTask] = useState(null);
   const [clientsPanel, setClientsPanel] = useState(null); // null | { clientId }
   const [showDiary, setShowDiary] = useState(false);
   const [showTimesheet, setShowTimesheet] = useState(false);
@@ -1716,9 +1719,12 @@ export default function App() {
         .ac-tl-tasks.behind { color: #8a3b1f; font-weight: 600; }
         .ac-stage-tasks { border-top: 1px dashed var(--line); margin-top: 12px; padding-top: 10px; }
         .ac-stage-tasks-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12.5px; color: var(--ink-soft); margin-bottom: 6px; }
-        .ac-stage-task { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; padding: 5px 0; font-size: 13px; color: var(--ink); text-transform: none; font-weight: 400; cursor: pointer; }
+        .ac-stage-task { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: baseline; padding: 5px 0; font-size: 13px; color: var(--ink); text-transform: none; font-weight: 400; }
+        .ac-stage-task input { cursor: pointer; }
         .ac-stage-task input { width: auto; margin: 0; position: relative; top: 2px; }
         .ac-stage-task .who { font-size: 11.5px; color: var(--slate); white-space: nowrap; }
+        .ac-task-go { background: none; border: none; padding: 0 0 0 8px; cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--brass); white-space: nowrap; }
+        .ac-task-go:hover { text-decoration: underline; }
         .ac-stage-task.done .desc { text-decoration: line-through; color: var(--slate); }
         @media (max-width: 700px) { .ac-stage-task { grid-template-columns: auto 1fr; } .ac-stage-task .who { grid-column: 2; white-space: normal; } }
         .ac-confidential {
@@ -2172,6 +2178,8 @@ export default function App() {
               onEditItem={(kind, item) => setEditingItem({ kind, item })}
               onDeleteItem={(kind, item, label) => deleteItem(selected.id, kind, item, label)}
               onMatterChanged={afterMutation}
+              pendingTask={pendingTask}
+              onPendingTaskDone={() => setPendingTask(null)}
               onOpenClient={(clientId) => setClientsPanel({ clientId })}
               saveState={saveState}
             />
@@ -2207,6 +2215,7 @@ export default function App() {
           settings={settings}
           onClose={() => setShowTasksPanel(false)}
           onOpenMatter={(id) => { setSelectedId(id); setActiveTab("tasks"); setShowTasksPanel(false); }}
+          onGoToTask={(t) => { setPendingTask({ matterId: t.matterId, description: t.description }); setSelectedId(t.matterId); setActiveTab("overview"); setShowTasksPanel(false); }}
           onCompleteTask={(matterId, taskId) => completeTask(matterId, taskId)}
         />
       )}
@@ -2659,7 +2668,7 @@ function stageReachedDates(matter) {
   return dates;
 }
 
-function StageTimeline({ matter, onSetStage, onCompleteTask, onReopenTask, onShowTasks }) {
+function StageTimeline({ matter, onSetStage, onCompleteTask, onReopenTask, onShowTasks, onGo }) {
   const currentIdx = matter.currentStageIndex;
   const stageTasks = (idx) => matter.tasks.filter((t) => t.stageIndex === idx);
   const reached = stageReachedDates(matter);
@@ -2712,14 +2721,14 @@ function StageTimeline({ matter, onSetStage, onCompleteTask, onReopenTask, onSho
         })}
       </div>
       <StageTaskList matter={matter} stages={stages} tasks={stageTasks(currentIdx)} onSetStage={onSetStage}
-        onCompleteTask={onCompleteTask} onReopenTask={onReopenTask} onShowTasks={onShowTasks}
+        onCompleteTask={onCompleteTask} onReopenTask={onReopenTask} onShowTasks={onShowTasks} onGo={onGo}
         earlierOpen={matter.tasks.filter((t) => t.status === "Open" && t.stageIndex !== null && t.stageIndex < currentIdx).length} />
     </div>
   );
 }
 
 /** The current stage's tasks, ticked off right under the progress bar. */
-function StageTaskList({ matter, stages, tasks, onSetStage, onCompleteTask, onReopenTask, onShowTasks, earlierOpen }) {
+function StageTaskList({ matter, stages, tasks, onSetStage, onCompleteTask, onReopenTask, onShowTasks, onGo, earlierOpen }) {
   const idx = matter.currentStageIndex;
   const next = stages[idx + 1];
   const open = tasks.filter((t) => t.status === "Open");
@@ -2738,14 +2747,18 @@ function StageTaskList({ matter, stages, tasks, onSetStage, onCompleteTask, onRe
       {tasks.length === 0 && <p className="ac-muted small" style={{ margin: "4px 0 0" }}>No tasks for this stage. Add one on the Tasks tab if anything needs doing.</p>}
       {tasks.map((t) => {
         const overdue = t.status === "Open" && isOverdue(t.dueDate);
+        const action = t.status === "Open" ? taskAction(t.description, matter) : null;
         return (
-          <label key={t.id} className={`ac-stage-task ${t.status === "Done" ? "done" : ""}`}>
-            <input type="checkbox" checked={t.status === "Done"} disabled={busy === t.id} onChange={() => toggle(t)} />
-            <span className="desc">{t.description}</span>
+          <div key={t.id} className={`ac-stage-task ${t.status === "Done" ? "done" : ""}`}>
+            <input type="checkbox" checked={t.status === "Done"} disabled={busy === t.id} onChange={() => toggle(t)} aria-label={`Done: ${t.description}`} />
+            <span className="desc">
+              {t.description}
+              {action && <button type="button" className="ac-task-go" onClick={() => onGo(action)} title="Go to where this is done">{action.label} →</button>}
+            </span>
             <span className="who" style={overdue ? { color: "#8a3b1f", fontWeight: 600 } : {}}>
               {t.assignedToName || "Unassigned"}{t.dueDate ? ` · ${overdue ? "overdue " : "due "}${formatDate(t.dueDate)}` : ""}
             </span>
-          </label>
+          </div>
         );
       })}
       {earlierOpen > 0 && (
@@ -3295,7 +3308,31 @@ function PreExchangeReview({ matter, onToggleChecklistItem, onConfirmReview, onR
   );
 }
 
-function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSettings, onBack, onSetStage, onDecideStageRequest, onWithdrawStageRequest, currentUserId, onLoadStandardTasks, users, onUpdateTask, onEditItem, onDeleteItem, activeTab, setActiveTab, onAddDoc, onAttachFile, onOpenFile, onReportOnTitle, onGenerateDocument, onAddBankDetails, onVerifyBankDetails, onAddEmail, onAddNote, onEdit, onAddEnquiry, onLoadStandardEnquiries, onSetEnquiryStatus, onLogEnquiryReply, onAddEnquiryComment, onMatchEmail, onEmailEnquiries, onAddSearch, onLoadStandardSearches, onUpdateSearch, onAddUndertaking, onDischargeUndertaking, onAddTask, onCompleteTask, onReopenTask, onToggleChecklistItem, onConfirmReview, onResetReview, staleDays, onOpenLinked, onSaveField, saveState, onMatterChanged, onOpenClient }) {
+function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSettings, onBack, onSetStage, onDecideStageRequest, onWithdrawStageRequest, currentUserId, onLoadStandardTasks, users, onUpdateTask, onEditItem, onDeleteItem, activeTab, setActiveTab, onAddDoc, onAttachFile, onOpenFile, onReportOnTitle, onGenerateDocument, onAddBankDetails, onVerifyBankDetails, onAddEmail, onAddNote, onEdit, onAddEnquiry, onLoadStandardEnquiries, onSetEnquiryStatus, onLogEnquiryReply, onAddEnquiryComment, onMatchEmail, onEmailEnquiries, onAddSearch, onLoadStandardSearches, onUpdateSearch, onAddUndertaking, onDischargeUndertaking, onAddTask, onCompleteTask, onReopenTask, onToggleChecklistItem, onConfirmReview, onResetReview, staleDays, onOpenLinked, onSaveField, saveState, onMatterChanged, onOpenClient, pendingTask, onPendingTaskDone }) {
+  /** Go where a task or warning is dealt with: a tab, an edit form, a card on the overview, or a letter. */
+  const runAction = (action) => {
+    if (!action) return;
+    if (action.tab) { setActiveTab(action.tab); return; }
+    if (action.edit) { onEdit(action.edit); return; }
+    if (action.note) { onAddNote(); return; }
+    if (action.letter === "report-on-title") { onReportOnTitle(); return; }
+    if (action.letter) { const tpl = DOCUMENT_TEMPLATES.find((t) => t.key === action.letter); if (tpl) onGenerateDocument(tpl); return; }
+    if (action.scroll) {
+      setActiveTab("overview");
+      setTimeout(() => document.getElementById(action.scroll)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    }
+  };
+  // Opened from the firm-wide task list with "Go to it": go straight to where that task is done.
+  useEffect(() => {
+    if (pendingTask && pendingTask.matterId === matter.id) {
+      onPendingTaskDone();
+      const action = taskAction(pendingTask.description, matter);
+      if (action) runAction(action);
+      else setActiveTab("tasks");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingTask, matter.id]);
+
   const [notesDraft, setNotesDraft] = useState(matter.notes || "");
   const [tasksMineOnly, setTasksMineOnly] = useState(false);
   const conv = isConveyancing(matter);
@@ -3373,7 +3410,7 @@ function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSet
               onWithdraw={onWithdrawStageRequest}
             />
           )}
-          <StageTimeline matter={matter} onSetStage={onSetStage} onCompleteTask={onCompleteTask} onReopenTask={onReopenTask} onShowTasks={() => setActiveTab("tasks")} />
+          <StageTimeline matter={matter} onSetStage={onSetStage} onCompleteTask={onCompleteTask} onReopenTask={onReopenTask} onShowTasks={() => setActiveTab("tasks")} onGo={runAction} />
           <div className="ac-col-main">
             {(() => {
               const attention = needsAttention(matter, staleDays);
@@ -3384,12 +3421,7 @@ function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSet
                   <h3><AlertTriangle size={12} /> Needs attention</h3>
                   {attention.map((r, i) => {
                     const action = attentionAction(r, matter);
-                    const go = () => {
-                      if (action.tab) setActiveTab(action.tab);
-                      else if (action.edit) onEdit(action.edit);
-                      else if (action.note) onAddNote();
-                      else if (action.scroll) document.getElementById(action.scroll)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                    };
+                    const go = () => runAction(action);
                     return (
                       <div key={i} className="ac-attn-row" style={{ borderBottom: i < attention.length - 1 || sdlt ? "1px dashed var(--line)" : "none" }}>
                         <span>⚠ {r}</span>
@@ -3765,7 +3797,10 @@ function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSet
                     <div key={t.id} className={`ac-doc-row ${overdue ? "ac-row-issue" : ""}`} style={{ background: overdue ? "#fdf1ea" : "var(--card)", flexWrap: "wrap" }}>
                       <div className="ac-doc-icon" style={overdue ? { background: "#f6ddd0", color: "#8a3b1f" } : {}}><ListChecks size={16} /></div>
                       <div style={{ flex: 1, minWidth: 200 }}>
-                        <div className="ac-doc-name">{t.description}</div>
+                        <div className="ac-doc-name">
+                          {t.description}
+                          {(() => { const a = taskAction(t.description, matter); return a ? <button type="button" className="ac-task-go" onClick={() => runAction(a)} title="Go to where this is done">{a.label} →</button> : null; })()}
+                        </div>
                         <div className="ac-doc-meta" style={overdue ? { color: "#8a3b1f", fontWeight: 600 } : {}}>
                           {t.dueDate ? `${overdue ? "Overdue — was due" : "Due"} ${formatDate(t.dueDate)}` : "No due date"}
                           {t.stageIndex !== null && stagesOf(matter)[t.stageIndex] ? ` · ${stagesOf(matter)[t.stageIndex].name}` : ""}
@@ -6293,7 +6328,7 @@ function UndertakingsPanel({ onClose, onOpenMatter }) {
   );
 }
 
-function GlobalTasksPanel({ matters, settings, onClose, onOpenMatter, onCompleteTask }) {
+function GlobalTasksPanel({ matters, settings, onClose, onOpenMatter, onGoToTask, onCompleteTask }) {
   const today = new Date();
   const [mine, setMine] = useState(true);
   const [openTasks, setOpenTasks] = useState([]);
@@ -6332,6 +6367,7 @@ function GlobalTasksPanel({ matters, settings, onClose, onOpenMatter, onComplete
                   {!mine && ` · ${t.assignedToName || "Unassigned"}`}
                 </div>
               </div>
+              <button className="ac-tablebtn" onClick={() => onGoToTask(t)} title="Open the file where this task is done">Go to it</button>
               <button className="ac-tablebtn" onClick={async () => { await onCompleteTask(t.matterId, t.id); load(); }}>Done</button>
             </div>
           );
