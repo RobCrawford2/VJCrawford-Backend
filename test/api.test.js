@@ -1810,3 +1810,72 @@ test("stage tasks: each stage's standard tasks are added when the matter reaches
   assert.ok(opened.tasks.length > 0 && opened.tasks.every((t) => t.assigned_to === id("David Okonkwo")));
   assert.ok((await request(app).get("/tasks?mine=true").set(david)).body.some((t) => t.matter_id === noFeeEarner.id));
 });
+
+test("search provider: order online, results filed as documents, searches received, fees added; InfoTrack waits for its connection", async () => {
+  const sarah = { Authorization: `Bearer ${await tokenFor("sarah")}` };
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const priya = { Authorization: `Bearer ${await tokenFor("priya")}` };
+
+  // Settings list the providers; only an admin chooses one.
+  const providers = (await request(app).get("/settings").set(sarah)).body.searchProviders;
+  assert.equal(providers.find((p) => p.key === "demo").configured, true);
+  const it = providers.find((p) => p.key === "infotrack");
+  assert.equal(it.configured, false);
+  assert.ok(it.missing.includes("INFOTRACK_API_URL"));
+  assert.equal((await request(app).patch("/settings").set(sarah).send({ searchProvider: "demo" })).status, 403);
+  assert.equal((await request(app).patch("/settings").set(david).send({ searchProvider: "nonsense" })).status, 400);
+  assert.equal((await request(app).patch("/settings").set(david).send({ searchProvider: "demo" })).body.search_provider, "demo");
+
+  const offer = (await request(app).get("/search-orders/provider").set(sarah)).body;
+  assert.equal(offer.provider.key, "demo");
+  assert.ok(offer.products.some((p) => p.code === "LA" && p.price > 0));
+  assert.deepEqual(offer.packs[0].codes, ["LA", "DW", "ENV"]);
+
+  // Order the standard pack on a fresh purchase.
+  const me = (await request(app).get("/auth/me").set(sarah)).body.id;
+  const m = (await request(app).post("/matters").set(sarah)
+    .send({ address: "8 Search Street, Bath, BA1 1AA", client: "Sid Searcher", type: "Purchase", feeEarnerId: me, conflictNote: "Checked" })).body;
+  assert.equal((await request(app).post(`/matters/${m.id}/search-orders`).set(sarah).send({ codes: [] })).status, 400);
+  assert.equal((await request(app).post(`/matters/${m.id}/search-orders`).set(sarah).send({ codes: ["NOPE"] })).status, 400);
+  assert.equal((await request(app).post(`/matters/${m.id}/search-orders`).set(priya).send({ codes: ["LA"] })).status, 404);
+  const order = await request(app).post(`/matters/${m.id}/search-orders`).set(sarah).send({ codes: ["LA", "DW", "ENV"] });
+  assert.equal(order.status, 201, JSON.stringify(order.body));
+  assert.match(order.body.provider_order_id, /^DEMO-/);
+  let d = (await request(app).get(`/matters/${m.id}`).set(sarah)).body;
+  assert.equal(d.searches.length, 3);
+  assert.ok(d.searches.every((s) => s.order_id === order.body.id && s.date_ordered && s.expected_return && !s.date_received));
+  assert.equal(d.costs.filter((c) => c.description.startsWith("Search fee:")).length, 3);
+  assert.equal(d.searchOrders[0].status, "submitted");
+  assert.ok(d.activity.some((a) => a.text.startsWith("Searches ordered through Demo search provider")));
+
+  // Nothing back yet; then the results "arrive" and are filed.
+  assert.deepEqual((await request(app).post(`/matters/${m.id}/search-orders/${order.body.id}/refresh`).set(sarah)).body.filed, []);
+  const sim = await request(app).post(`/matters/${m.id}/search-orders/${order.body.id}/simulate`).set(sarah);
+  assert.equal(sim.body.status, "complete");
+  assert.equal(sim.body.filed.length, 3);
+  d = (await request(app).get(`/matters/${m.id}`).set(sarah)).body;
+  assert.ok(d.searches.every((s) => s.date_received));
+  const env = d.searches.find((s) => s.type === "Environmental Search");
+  assert.equal(env.issue, true);
+  assert.match(env.issue_notes, /flood risk/);
+  const results = d.documents.filter((x) => x.category === "Search" && x.file_name);
+  assert.equal(results.length, 3);
+  const searchesFolder = d.folders.find((f) => f.name === "Searches");
+  assert.ok(results.every((x) => x.folder_id === searchesFolder.id));
+  const file = await request(app).get(`/matters/${m.id}/documents/${results[0].id}/file`).set(sarah).buffer(true).parse(binary);
+  assert.equal(file.status, 200);
+  assert.equal(file.body.slice(0, 5).toString(), "%PDF-");
+  // Checking again files nothing twice.
+  await request(app).post(`/matters/${m.id}/search-orders/${order.body.id}/refresh`).set(sarah);
+  assert.equal((await request(app).get(`/matters/${m.id}`).set(sarah)).body.documents.filter((x) => x.category === "Search").length, 3);
+
+  // InfoTrack: chosen but not connected, so ordering and notifications are refused clearly.
+  await request(app).patch("/settings").set(david).send({ searchProvider: "infotrack" });
+  const blocked = await request(app).post(`/matters/${m.id}/search-orders`).set(sarah).send({ codes: ["LA"] });
+  assert.equal(blocked.status, 503);
+  assert.match(blocked.body.error, /isn't connected yet/);
+  assert.equal((await request(app).post("/integrations/infotrack/webhook").send({ x: 1 })).status, 503);
+  assert.equal((await request(app).post("/integrations/demo/webhook").send({})).status, 404);
+  assert.equal((await request(app).post("/integrations/nobody/webhook").send({})).status, 404);
+  await request(app).patch("/settings").set(david).send({ searchProvider: null });
+});

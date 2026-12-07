@@ -23,6 +23,7 @@ import { AssetScheduleTab, ChildrenCard, DivorceDatesCard } from "./Family";
 import { familyAttention } from "./familyCalc";
 import { InsightCards, ListTab, listIcon } from "./Practice";
 import { taskAction } from "./taskActions";
+import { SearchOrdering, SearchProviderSetting } from "./SearchOrders";
 import { TimeTab, TimesheetPanel, TimerChip, RecordTimerModal, FUNDING_LABELS } from "./Billing";
 import { api, setAuthToken, getStoredToken, setUnauthorizedHandler } from "./api";
 import { adaptMatter, adaptTaskRow, userName, toApiNewMatter, toApiMatterPatch } from "./adapters";
@@ -602,6 +603,8 @@ export default function App() {
           requireStageSignoff: s.require_stage_signoff ?? true,
           dictationEnabled: s.dictation_enabled ?? true,
           requireExchangeChecks: s.require_exchange_checks ?? true,
+          searchProvider: s.search_provider || null,
+          searchProviders: s.searchProviders || [],
           currentUser: authUser.name,
         }));
       })
@@ -1723,6 +1726,16 @@ export default function App() {
         .ac-stage-task input { cursor: pointer; }
         .ac-stage-task input { width: auto; margin: 0; position: relative; top: 2px; }
         .ac-stage-task .who { font-size: 11.5px; color: var(--slate); white-space: nowrap; }
+        .ac-search-orders { margin-bottom: 16px; }
+        .ac-search-orders-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+          background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 10px 14px; font-size: 12.5px; color: var(--ink-soft); margin-bottom: 10px; }
+        .ac-search-orders-head span { display: inline-flex; align-items: center; gap: 6px; }
+        .ac-search-order { background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 10px 14px; margin-bottom: 8px; font-size: 13px; }
+        .ac-search-order-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+        .ac-search-order-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+        .ac-search-order-item { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2px 8px; border-radius: 10px; background: var(--paper); color: var(--slate); }
+        .ac-search-order-item.done { background: var(--success-bg); color: var(--success); }
+        .ac-order-list { max-height: 320px; overflow-y: auto; border-top: 1px dashed var(--line); border-bottom: 1px dashed var(--line); padding: 4px 0; }
         .ac-task-go { background: none; border: none; padding: 0 0 0 8px; cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--brass); white-space: nowrap; }
         .ac-task-go:hover { text-decoration: underline; }
         .ac-stage-task.done .desc { text-decoration: line-through; color: var(--slate); }
@@ -3661,6 +3674,7 @@ function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSet
                 <button className="ac-addbtn" onClick={onAddSearch}><Plus size={13} /> Add search</button>
               </div>
             </div>
+            <SearchOrdering matter={matter} onChanged={onMatterChanged} />
 
             {matter.searches.length > 0 && (
               <div style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
@@ -4322,6 +4336,11 @@ function SettingsPanel({ isAdmin, settings, matters, onClose, onSave, onSaveDepa
         </div>
 
         <DepartmentsSetting isAdmin={isAdmin} departments={settings.departments || ["conveyancing"]} onSave={onSaveDepartments} />
+
+        {(settings.departments || ["conveyancing"]).includes("conveyancing") && (
+          <SearchProviderSetting isAdmin={isAdmin} current={settings.searchProvider} providers={settings.searchProviders}
+            onSaved={(key) => onSave({ searchProvider: key })} />
+        )}
 
         {(settings.folderTemplates || []).length > 0 && (
           <div className="ac-card">

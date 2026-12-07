@@ -92,6 +92,11 @@ export const api = {
   getDocumentFile: (id, documentId) => request(`/matters/${id}/documents/${documentId}/file`, { blob: true }),
   // Wills, Trusts & Probate
   updateDetails: (id, details) => request(`/matters/${id}/details`, { method: "PATCH", body: details }),
+  // Ordering searches through the firm's search provider
+  getSearchProvider: () => request("/search-orders/provider"),
+  orderSearches: (id, codes) => request(`/matters/${id}/search-orders`, { method: "POST", body: { codes } }),
+  refreshSearchOrder: (id, orderId) => request(`/matters/${id}/search-orders/${orderId}/refresh`, { method: "POST" }),
+  simulateSearchOrder: (id, orderId) => request(`/matters/${id}/search-orders/${orderId}/simulate`, { method: "POST" }),
   // Lists kept on a matter (offers, schedule of loss, charges…)
   addListItem: (id, list, item) => request(`/matters/${id}/lists/${list}`, { method: "POST", body: item }),
   updateListItem: (id, list, itemId, patch) => request(`/matters/${id}/lists/${list}/${itemId}`, { method: "PATCH", body: patch }),

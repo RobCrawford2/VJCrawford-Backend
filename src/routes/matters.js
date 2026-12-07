@@ -23,6 +23,7 @@ const { ensureFolders } = require("./folders");
 const { privateClientDetail } = require("./privateClient");
 const { familyDetail } = require("./family");
 const { practiceDetail } = require("./lists");
+const { searchOrdersFor } = require("./searchOrders");
 const { addStageTasks, standardTasksFor } = require("../utils/stageTasks");
 const { detailFieldsFor } = require("../config/matterDetails");
 
@@ -120,6 +121,7 @@ async function loadMatterDetail(matterId, user) {
     standardTasks: standardTasksFor(matter.rows[0].type),
     ...(matter.rows[0].department === "private_client" ? await privateClientDetail(matter.rows[0]) : {}),
     ...(matter.rows[0].department === "family" ? await familyDetail(matter.rows[0]) : {}),
+    ...(matter.rows[0].department === "conveyancing" ? { searchOrders: await searchOrdersFor(matterId) } : {}),
     ...(await practiceDetail(matter.rows[0])),
   };
 }

@@ -36,6 +36,7 @@ function adaptSearch(s) {
   return {
     id: s.id, type: s.type, dateOrdered: s.date_ordered || "", expectedReturn: s.expected_return || "",
     dateReceived: s.date_received || "", issue: s.issue, issueNotes: s.issue_notes || "",
+    orderId: s.order_id || null, providerRef: s.provider_ref || "",
   };
 }
 function adaptUndertaking(u) {
@@ -168,6 +169,8 @@ export function adaptMatter(m, users) {
     // Details for the department and type (see Details.jsx), kept as the server sends them.
     details: m.details || {},
     detailFields: m.detailFields || [],
+    // Searches ordered online (see SearchOrders.jsx).
+    searchOrders: m.searchOrders || [],
     // Standard tasks for this matter's type, by stage: { [stageIndex]: [[description, role]] }.
     standardTasks: m.standardTasks || {},
     // Lists and calculation cards (see Practice.jsx).
