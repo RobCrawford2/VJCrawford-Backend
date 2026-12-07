@@ -23,6 +23,7 @@ const { ensureFolders } = require("./folders");
 const { privateClientDetail } = require("./privateClient");
 const { familyDetail } = require("./family");
 const { practiceDetail } = require("./lists");
+const { addStageTasks, standardTasksFor } = require("../utils/stageTasks");
 const { detailFieldsFor } = require("../config/matterDetails");
 
 function logActivity(client, matterId, userId, type, text) {
@@ -116,6 +117,7 @@ async function loadMatterDetail(matterId, user) {
     deadlines: deadlines.rows,
     billing: await billingSummary({ query }, matterId),
     detailFields: detailFieldsFor(matter.rows[0].department, matter.rows[0].type),
+    standardTasks: standardTasksFor(matter.rows[0].type),
     ...(matter.rows[0].department === "private_client" ? await privateClientDetail(matter.rows[0]) : {}),
     ...(matter.rows[0].department === "family" ? await familyDetail(matter.rows[0]) : {}),
     ...(await practiceDetail(matter.rows[0])),
@@ -459,6 +461,7 @@ router.post(
       );
       await logActivity(client_, matter.id, req.user.id, "note", `${summariseCheck(conflicts)}${conflictNote ? ` — reviewed: ${conflictNote}` : ""}`);
       await client_.query("COMMIT");
+      await addStageTasks({ query }, matter.id, req.user.id, matter.current_stage_index);
       res.status(201).json(matter);
     } catch (err) {
       await client_.query("ROLLBACK");
@@ -630,6 +633,7 @@ router.get(
   asyncHandler(async (req, res) => {
     if (!(await assertMatterVisible(req, res, req.params.id))) return;
     await ensureFolders({ query }, req.params.id);
+    await addStageTasks({ query }, req.params.id, req.user.id);
     const detail = await loadMatterDetail(req.params.id, req.user);
     if (!detail) return res.status(404).json({ error: "Matter not found." });
     const [pending, canSign, requireSignoff] = await Promise.all([
@@ -947,6 +951,7 @@ router.post(
       `INSERT INTO activity_log (matter_id, user_id, type, text) VALUES ($1,$2,'stage',$3)`,
       [req.params.id, req.user.id, `Moved to ${stages[stageIndex]}`]
     );
+    await addStageTasks({ query }, req.params.id, req.user.id, stageIndex);
     res.json(result.rows[0]);
   })
 );
@@ -1050,6 +1055,7 @@ router.post(
           `Move to ${stageName} declined by ${req.user.name} — ${String(note).trim()}`);
       }
       await client_.query("COMMIT");
+      if (approve) await addStageTasks({ query }, req.params.id, req.user.id, request.to_stage);
       res.json({ status: approve ? "approved" : "declined" });
     } catch (err) {
       await client_.query("ROLLBACK");
@@ -1702,12 +1708,21 @@ router.patch(
 // -----------------------------------------------------------------------
 // Tasks / reminders
 // -----------------------------------------------------------------------
+
+/** A task's stage: null if not given, the index if it's one of the matter's stages, false if not. */
+async function taskStage(matterId, value) {
+  if (value === undefined || value === null || value === "") return null;
+  const { stages } = await matterStages({ query }, matterId);
+  return Number.isInteger(value) && value >= 0 && value < stages.length ? value : false;
+}
 router.post(
   "/:id/tasks",
   asyncHandler(async (req, res) => {
     if (!(await assertMatterVisible(req, res, req.params.id))) return;
     const { description, dueDate, assignedTo } = req.body;
     if (typeof description !== "string" || !description.trim()) return res.status(400).json({ error: "description is required." });
+    const stageIndex = await taskStage(req.params.id, req.body.stageIndex);
+    if (stageIndex === false) return res.status(400).json({ error: "stageIndex isn't one of this matter's stages." });
     let assignee = null;
     if (assignedTo) {
       const check = await checkAssignee({ query }, req.user.firmId, req.params.id, assignedTo);
@@ -1719,9 +1734,9 @@ router.post(
     try {
       await client_.query("BEGIN");
       const result = await client_.query(
-        `INSERT INTO tasks (matter_id, description, due_date, status, created_by, assigned_to)
-         VALUES ($1,$2,$3,'Open',$4,$5) RETURNING *`,
-        [req.params.id, description.trim(), dueDate || null, req.user.id, assignee ? assignee.id : null]
+        `INSERT INTO tasks (matter_id, description, due_date, status, created_by, assigned_to, stage_index)
+         VALUES ($1,$2,$3,'Open',$4,$5,$6) RETURNING *`,
+        [req.params.id, description.trim(), dueDate || null, req.user.id, assignee ? assignee.id : null, stageIndex]
       );
       await logActivity(client_, req.params.id, req.user.id, "task",
         `Task added: ${description.trim()}${assignee ? ` — assigned to ${assignee.name}` : ""}`);
@@ -1748,6 +1763,12 @@ router.post(
     if (!tasks.every((t) => t && typeof t.description === "string" && t.description.trim())) {
       return res.status(400).json({ error: "Every task needs a description." });
     }
+    const stagesOk = [];
+    for (const t of tasks) {
+      const s = await taskStage(req.params.id, t.stageIndex);
+      if (s === false) return res.status(400).json({ error: "stageIndex isn't one of this matter's stages." });
+      stagesOk.push(s);
+    }
     const assigneeIds = [...new Set(tasks.map((t) => t.assignedTo).filter(Boolean))];
     for (const id of assigneeIds) {
       const check = await checkAssignee({ query }, req.user.firmId, req.params.id, id);
@@ -1757,10 +1778,10 @@ router.post(
     try {
       await client_.query("BEGIN");
       const inserted = [];
-      for (const t of tasks) {
+      for (const [i, t] of tasks.entries()) {
         const result = await client_.query(
-          `INSERT INTO tasks (matter_id, description, due_date, status, created_by, assigned_to) VALUES ($1,$2,$3,'Open',$4,$5) RETURNING *`,
-          [req.params.id, t.description.trim(), t.dueDate || null, req.user.id, t.assignedTo || null]
+          `INSERT INTO tasks (matter_id, description, due_date, status, created_by, assigned_to, stage_index) VALUES ($1,$2,$3,'Open',$4,$5,$6) RETURNING *`,
+          [req.params.id, t.description.trim(), t.dueDate || null, req.user.id, t.assignedTo || null, stagesOk[i]]
         );
         inserted.push(result.rows[0]);
       }

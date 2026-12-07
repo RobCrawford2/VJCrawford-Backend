@@ -48,6 +48,7 @@ function adaptTask(t) {
   return {
     id: t.id, description: t.description, dueDate: t.due_date || "", status: t.status, dateCompleted: t.date_completed || "",
     assignedTo: t.assigned_to || "", assignedToName: t.assigned_to_name || "",
+    stageIndex: t.stage_index === null || t.stage_index === undefined ? null : t.stage_index,
   };
 }
 function adaptActivity(a) {
@@ -167,6 +168,8 @@ export function adaptMatter(m, users) {
     // Details for the department and type (see Details.jsx), kept as the server sends them.
     details: m.details || {},
     detailFields: m.detailFields || [],
+    // Standard tasks for this matter's type, by stage: { [stageIndex]: [[description, role]] }.
+    standardTasks: m.standardTasks || {},
     // Lists and calculation cards (see Practice.jsx).
     lists: m.lists || [],
     insights: m.insights || [],
