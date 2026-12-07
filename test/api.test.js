@@ -1879,3 +1879,98 @@ test("search provider: order online, results filed as documents, searches receiv
   assert.equal((await request(app).post("/integrations/nobody/webhook").send({})).status, 404);
   await request(app).patch("/settings").set(david).send({ searchProvider: null });
 });
+
+test("precedents & legal figures: firm wording with versions, owners and reviews; VAT and SDLT from the figures page", async () => {
+  const sarah = { Authorization: `Bearer ${await tokenFor("sarah")}` };
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const me = (await request(app).get("/auth/me").set(sarah)).body.id;
+  const firmId = (await pool.query(`SELECT firm_id FROM users WHERE id = $1`, [me])).rows[0].firm_id;
+  const cleanup = async () => {
+    for (const t of ["precedent_versions", "legal_figures", "compliance_items", "compliance_reviews"]) await pool.query(`DELETE FROM ${t} WHERE firm_id = $1`, [firmId]);
+  };
+  await cleanup();
+  try {
+    const page = (await request(app).get("/compliance").set(sarah)).body;
+    assert.equal(page.precedents.length, 6);
+    assert.ok(page.precedents.every((p) => p.isStandard && !p.overdue && p.nextReviewDue));
+    const vat = page.figures.find((f) => f.key === "vat_rate");
+    assert.equal(vat.value, 20);
+    assert.ok(page.figures.some((f) => f.key === "sdlt_residential" && f.value.standard.length === 5));
+
+    // A fee earner can't change wording they don't own; only an admin assigns owners.
+    const marcus = { Authorization: `Bearer ${await tokenFor("marcus")}` };
+    const wording = { salutation: "{{client_salutation}}", subject: "Your {{matter_type}} — {{address}}", body: "Thank you, {{client}}.\n{{#if purchase}}Wording for buyers.{{else}}Wording for others.{{/if}}\n## Charges\n{{costs}}\n- [[Complaints details]]", changeNote: "New client care rules" };
+    assert.equal((await request(app).put("/compliance/precedents/client-care").set(marcus).send(wording)).status, 403);
+    assert.equal((await request(app).patch("/compliance/items/precedent/client-care").set(marcus).send({ ownerId: me })).status, 403);
+    assert.equal((await request(app).patch("/compliance/items/precedent/client-care").set(david).send({ ownerId: me, reviewEveryMonths: 6 })).status, 200);
+
+    // Wording is checked before it is saved.
+    let r = await request(app).put("/compliance/precedents/client-care").set(sarah).send({ ...wording, body: "Dear {{nonsense}}" });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /nonsense/);
+    assert.equal((await request(app).put("/compliance/precedents/client-care").set(sarah).send({ ...wording, body: "{{#if purchase}}unfinished" })).status, 400);
+    assert.equal((await request(app).put("/compliance/precedents/client-care").set(sarah).send({ ...wording, changeNote: "" })).status, 400);
+    r = await request(app).put("/compliance/precedents/client-care").set(sarah).send(wording);
+    assert.equal(r.status, 201);
+    assert.equal(r.body.version, 1);
+
+    // Letters use the firm's wording, and the file records which version.
+    const m = (await request(app).post("/matters").set(sarah).send({ address: "3 Precedent Row", client: "Lee Buyer", type: "Purchase", feeEarnerId: me, price: 250000 })).body;
+    await request(app).patch(`/matters/${m.id}`).set(sarah).send({ costs: [{ description: "Legal fee", amount: 1000, vat: true }] });
+    const draft = async () => request(app).get(`/matters/${m.id}/generate/client-care`).set(sarah).buffer(true).parse(docxBody);
+    let res = await draft();
+    let text = await docxText(res);
+    assert.ok(text.includes("Thank you, Lee Buyer.") && text.includes("Wording for buyers.") && !text.includes("Wording for others."), text);
+    assert.ok(text.includes("Legal fee: £1,000.00 plus VAT") && text.includes("[Complaints details]"));
+    assert.equal(res.headers["x-precedent-review-overdue"], undefined);
+    let log = (await request(app).get(`/matters/${m.id}`).set(sarah)).body.activity.map((a) => a.text);
+    assert.ok(log.includes("Client care letter draft generated (firm wording, version 1)"));
+
+    // Overdue for review: the draft is flagged, and it shows in the owner's reviews due.
+    await pool.query(`UPDATE compliance_items SET next_review_due = '2020-01-01' WHERE firm_id = $1 AND item_key = 'client-care'`, [firmId]);
+    res = await draft();
+    assert.equal(res.headers["x-precedent-review-overdue"], "1");
+    assert.ok((await docxText(res)).includes("was due for review against current law"));
+    assert.ok((await request(app).get("/compliance/reviews-due?mine=true").set(sarah)).body.some((d) => d.key === "client-care" && d.overdue));
+    assert.equal((await request(app).post("/compliance/review/precedent/client-care").set(sarah).send({ note: "Checked after SRA update" })).status, 201);
+    assert.ok(!(await request(app).get("/compliance/reviews-due?mine=true").set(sarah)).body.some((d) => d.key === "client-care"));
+    const after = (await request(app).get("/compliance").set(sarah)).body;
+    const cc = after.precedents.find((p) => p.key === "client-care");
+    assert.equal(cc.ownerName, "Sarah Ncube");
+    assert.ok(!cc.overdue && cc.lastReviewedAt);
+    assert.deepEqual(after.log.map((l) => l.outcome).slice(0, 2), ["no_change", "updated"]);
+
+    // Back to the standard wording: a new version, and the letter goes back to it.
+    assert.equal((await request(app).post("/compliance/precedents/client-care/standard").set(sarah).send({})).body.version, 2);
+    text = await docxText(await draft());
+    assert.ok(text.includes("This letter sets out who will deal with your matter") && !text.includes("Wording for buyers."));
+    const versions = (await request(app).get("/compliance/precedents/client-care").set(sarah)).body.versions;
+    assert.deepEqual(versions.map((v) => v.version), [2, 1]);
+
+    // Legal figures: a new VAT rate is used from its date; a future one waits.
+    assert.equal((await request(app).post("/compliance/figures/vat_rate").set(marcus).send({ value: 17.5, changeNote: "x" })).status, 403);
+    assert.equal((await request(app).post("/compliance/figures/vat_rate").set(david).send({ value: 150, changeNote: "x" })).status, 400);
+    assert.equal((await request(app).post("/compliance/figures/vat_rate").set(david).send({ value: 17.5 })).status, 400); // no reason given
+    assert.equal((await request(app).post("/compliance/figures/vat_rate").set(david).send({ value: 17.5, effectiveFrom: "2026-02-30", changeNote: "x" })).status, 400);
+    assert.equal((await request(app).post("/compliance/figures/vat_rate").set(david).send({ value: 17.5, effectiveFrom: "2020-01-01", changeNote: "Test rate" })).status, 201);
+    assert.equal((await request(app).post("/compliance/figures/vat_rate").set(david).send({ value: 22, effectiveFrom: "2099-04-01", changeNote: "Announced" })).status, 201);
+    const settings = (await request(app).get("/settings").set(sarah)).body;
+    assert.equal(settings.figures.vatPercent, 17.5);
+    const vatNow = (await request(app).get("/compliance").set(sarah)).body.figures.find((f) => f.key === "vat_rate");
+    assert.deepEqual([vatNow.value, vatNow.upcoming.value, vatNow.upcoming.effectiveFrom], [17.5, 22, "2099-04-01"]);
+    const stmt = await docxText(await request(app).get(`/matters/${m.id}/generate/completion-statement`).set(sarah).buffer(true).parse(docxBody));
+    assert.ok(stmt.includes("VAT at 17.5%") && stmt.includes("£175.00"), stmt);
+
+    // SDLT rates are checked; a figure the firm tracks can be added.
+    const sdlt = settings.figures.sdlt;
+    assert.equal((await request(app).post("/compliance/figures/sdlt_residential").set(david).send({ value: { ...sdlt, standard: [[250000, 0], [125000, 2], [null, 5]] }, changeNote: "x" })).status, 400);
+    assert.equal((await request(app).post("/compliance/figures/sdlt_residential").set(david).send({ value: { ...sdlt, standard: [[250000, 0], [null, 5]] }, changeNote: "x" })).status, 201);
+    assert.deepEqual((await request(app).get("/settings").set(sarah)).body.figures.sdlt.standard, [[250000, 0], [null, 5]]);
+    const custom = await request(app).post("/compliance/figures").set(david).send({ label: "Land Registry fee scale", value: "Scale 1: £20–£1,105", source: "HMLR", effectiveFrom: "2024-01-01" });
+    assert.equal(custom.status, 201);
+    assert.ok((await request(app).get("/compliance").set(sarah)).body.figures.some((f) => f.key === custom.body.key && f.value === "Scale 1: £20–£1,105" && !f.builtIn));
+    assert.equal((await request(app).post("/compliance/figures/custom-nope").set(david).send({ value: "x", changeNote: "x" })).status, 404);
+  } finally {
+    await cleanup();
+  }
+});

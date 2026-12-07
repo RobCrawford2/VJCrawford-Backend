@@ -30,6 +30,8 @@ app.use(
   cors({
     origin: (process.env.CORS_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean),
     credentials: true,
+    // Lets the screens warn when a drafted letter's precedent is overdue for review.
+    exposedHeaders: ["X-Precedent-Review-Overdue"],
   })
 );
 
@@ -76,6 +78,7 @@ app.use("/search-orders", require("./routes/searchOrders").firmRouter);
 app.use("/integrations", require("./routes/searchOrders").webhookRouter);
 app.use("/safe-custody", require("./routes/privateClient").custodyRouter);
 app.use("/time", require("./routes/billing").timeRouter);
+app.use("/compliance", require("./routes/compliance"));
 
 app.use((req, res) => {
   res.status(404).json({ error: "Not found." });

@@ -70,7 +70,7 @@ async function buildBill({ bill, matter, firm, entries, feeEarner }) {
   const draft = bill.status !== "issued";
   const rows = [{ label: "Our charges (profit costs)", amount: bill.profit_costs }];
   for (const d of disbursements) rows.push({ label: `${d.description}${d.vat ? "" : " (no VAT)"}`, amount: d.amount });
-  rows.push({ label: "VAT at 20%", amount: bill.vat });
+  rows.push({ label: `VAT at ${Number(bill.vat_rate ?? 20)}%`, amount: bill.vat });
   rows.push({ label: "Total due", amount: bill.total, total: true });
 
   const addressLines = (matter.client_address || "").split(/\r?\n|,\s*/).filter(Boolean);

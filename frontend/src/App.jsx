@@ -4,14 +4,16 @@ import {
   X, Check, Building2, Clock, ArrowLeft, PoundSterling, Home as HomeIcon,
   Scale, Landmark, KeyRound, Send, Paperclip, StickyNote, RotateCcw,
   ShieldCheck, FileSearch, FileSignature, Stamp, AlertTriangle, Link2, Gavel,
-  Settings as SettingsIcon, Copy, CheckCircle2, Download, Plug, Bell, ListChecks, LogOut, Lock, Upload, Mic, Pencil, Trash2, Eye, EyeOff, Folder, Archive
+  Settings as SettingsIcon, BookOpen, Copy, CheckCircle2, Download, Plug, Bell, ListChecks, LogOut, Lock, Upload, Mic, Pencil, Trash2, Eye, EyeOff, Folder, Archive
 } from "lucide-react";
 import Papa from "papaparse";
 import Login from "./Login";
 import { APP_NAME, APP_TAGLINE } from "./brand";
 import { DictTextarea, DictationContext, dictationSupported } from "./Dictation";
 import { notify, confirmAction, Notifications } from "./notify";
-import { calculateSdlt, BUYER_TYPES, RATES_AS_OF } from "./sdlt";
+import { calculateSdlt, BUYER_TYPES, ratesAsOf } from "./sdlt";
+import { setFigures, vatRate } from "./figures";
+import { PrecedentsPanel, ReviewsDueList } from "./Precedents";
 import { CONVEYANCING_STAGES, registerAreas, areaOf, areaName, allAreas, isConveyancing, isPrivateClient, isProbate, stagesOf, closedIndexOf, isClosed, describeLabel, partyRoles } from "./areas";
 import { ClientsPanel, MatterClientsCard, PartiesCard, ClientSearch, ConflictCheckStep, conflictStepProblem } from "./Clients";
 import { DiaryTab, DiaryCard, DiaryPanel, urgency, daysUntil } from "./Diary";
@@ -546,9 +548,12 @@ export default function App() {
   const [showStandardTasks, setShowStandardTasks] = useState(false);
   const [pendingSignoffs, setPendingSignoffs] = useState([]);
   const [myTasks, setMyTasks] = useState([]);
+  const [reviewsDue, setReviewsDue] = useState([]); // precedents / legal figures due a review, mine
+  const [showPrecedents, setShowPrecedents] = useState(null); // null | { focus }
   const refreshMyTasks = useCallback(() => {
     if (!authUser) return;
     api.getTasks(true).then((rows) => setMyTasks(rows.map(adaptTaskRow))).catch(() => {});
+    api.getReviewsDue(true).then(setReviewsDue).catch(() => {});
   }, [authUser]);
   useEffect(() => { refreshMyTasks(); }, [refreshMyTasks]);
   const refreshSignoffs = useCallback(() => {
@@ -583,7 +588,7 @@ export default function App() {
     setSelectedId(null); setSelectedDetail(null); setMatterRows([]);
     setSearch(""); setTypeFilter("All"); setDeptFilter("All"); setShowClosed(false); setMyMattersOnly(false);
     setActiveTab("overview"); setClientsPanel(null); setShowDiary(false); setShowTimesheet(false); setStoppingTimer(null);
-    setMyTasks([]); setPendingSignoffs([]); setUsers([]); setDetailError("");
+    setMyTasks([]); setReviewsDue([]); setShowPrecedents(null); setPendingSignoffs([]); setUsers([]); setDetailError("");
   }, [authUser]);
 
   // ---- Load users + firm settings once logged in ----
@@ -594,6 +599,7 @@ export default function App() {
       .getFirmSettings()
       .then((s) => {
         registerAreas(s.areas);
+        setFigures(s.figures);
         setSettings((prev) => ({
           ...prev,
           departments: s.departments || ["conveyancing"],
@@ -891,6 +897,7 @@ export default function App() {
   async function downloadGeneratedDocument(matter, template) {
     try {
       const blob = await api.generateDocument(matter.id, template.key);
+      if (blob.reviewOverdue) notify(`The ${template.title.toLowerCase()} precedent is overdue for its review against current law — check the wording carefully before sending.`, "info");
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -1726,6 +1733,39 @@ export default function App() {
         .ac-stage-task input { cursor: pointer; }
         .ac-stage-task input { width: auto; margin: 0; position: relative; top: 2px; }
         .ac-stage-task .who { font-size: 11.5px; color: var(--slate); white-space: nowrap; }
+        .ac-prec-summary { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
+        .ac-prec-row { display: flex; gap: 14px; justify-content: space-between; align-items: flex-start; background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 12px 14px; margin-bottom: 10px; }
+        .ac-prec-row.overdue { border-left: 3px solid #b5562b; background: #fdf6f1; }
+        .ac-prec-main { flex: 1; min-width: 0; }
+        .ac-prec-title { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .ac-prec-value { font-size: 13px; margin: 4px 0 2px; color: var(--ink); }
+        .ac-prec-upcoming { font-size: 12px; margin-top: 4px; color: #6b4f12; background: #fbf3de; padding: 3px 8px; border-radius: 3px; display: inline-block; }
+        .ac-prec-meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+        .ac-prec-owner { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+        .ac-prec-owner select { font-size: 12px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--paper); color: var(--ink); }
+        .ac-prec-actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+        .ac-prec-log { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+        .ac-prec-log th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--slate); padding: 6px; border-bottom: 1px solid var(--line); }
+        .ac-prec-log td { padding: 7px 6px; border-bottom: 1px dashed var(--line); vertical-align: top; }
+        .ac-modal.ac-prec-editor { width: 1080px; }
+        .ac-prec-editor-grid { display: grid; grid-template-columns: 1fr 300px; gap: 20px; }
+        .ac-prec-body { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; }
+        .ac-prec-help { font-size: 12px; color: var(--ink-soft); border-left: 1px solid var(--line); padding-left: 16px; max-height: 70vh; overflow-y: auto; }
+        .ac-prec-help h4 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--slate); margin: 4px 0 8px; display: flex; gap: 5px; align-items: center; }
+        .ac-prec-help ul { padding-left: 16px; margin: 0 0 14px; }
+        .ac-prec-help li { margin-bottom: 4px; }
+        .ac-prec-help code, .ac-prec-fields code { font-family: var(--font-mono); font-size: 11px; background: var(--paper); padding: 0 3px; border-radius: 2px; }
+        .ac-prec-fields { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
+        .ac-prec-fields button { background: none; border: none; text-align: left; padding: 3px 4px; border-radius: 2px; font-size: 11.5px; color: var(--ink-soft); cursor: pointer; }
+        .ac-prec-fields button:hover:not(:disabled) { background: var(--card); }
+        .ac-prec-fields button span { color: var(--slate); }
+        .ac-prec-version { font-size: 12px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+        .ac-prec-version .ac-linkbtn { font-size: 11.5px; color: var(--brass); margin-top: 2px; }
+        .ac-prec-bands { border-collapse: collapse; font-size: 12.5px; margin-bottom: 4px; }
+        .ac-prec-bands th { text-align: left; font-size: 11px; color: var(--slate); padding: 2px 6px 4px 0; font-weight: 600; }
+        .ac-prec-bands td { padding: 2px 6px 2px 0; }
+        .ac-field .ac-prec-bands input { width: 130px; }
+        @media (max-width: 900px) { .ac-prec-editor-grid { grid-template-columns: 1fr; } .ac-prec-help { border-left: none; padding-left: 0; } .ac-prec-row { flex-direction: column; } .ac-prec-actions { flex-direction: row; } }
         .ac-search-orders { margin-bottom: 16px; }
         .ac-search-orders-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
           background: var(--card); border: 1px solid var(--line); border-radius: 3px; padding: 10px 14px; font-size: 12.5px; color: var(--ink-soft); margin-bottom: 10px; }
@@ -1893,7 +1933,7 @@ export default function App() {
               const today = new Date();
               const overdueTaskCount = myTasks.filter((t) => isOverdue(t.dueDate)).length;
               const staleCount = matters.filter((m) => !isClosed(m) && daysSince(lastActivityDate(m)) >= settings.staleDays).length;
-              const total = overdueTaskCount + staleCount;
+              const total = overdueTaskCount + staleCount + reviewsDue.filter((r) => r.overdue).length;
               return total > 0 ? <span className="ac-badge">{total}</span> : null;
             })()}
           </button>
@@ -2230,6 +2270,19 @@ export default function App() {
           onOpenMatter={(id) => { setSelectedId(id); setActiveTab("tasks"); setShowTasksPanel(false); }}
           onGoToTask={(t) => { setPendingTask({ matterId: t.matterId, description: t.description }); setSelectedId(t.matterId); setActiveTab("overview"); setShowTasksPanel(false); }}
           onCompleteTask={(matterId, taskId) => completeTask(matterId, taskId)}
+          reviewsDue={reviewsDue}
+          onOpenReview={(it) => { setShowTasksPanel(false); setShowPrecedents({ focus: { kind: it.kind, key: it.key } }); }}
+        />
+      )}
+      {showPrecedents && (
+        <PrecedentsPanel
+          focus={showPrecedents.focus}
+          onClose={() => setShowPrecedents(null)}
+          onChanged={() => {
+            refreshMyTasks();
+            // Pick up new legal figures (VAT, SDLT) for the screens' calculations.
+            api.getFirmSettings().then((s) => setFigures(s.figures)).catch(() => {});
+          }}
         />
       )}
       {showSettings && (
@@ -2242,6 +2295,7 @@ export default function App() {
           onSaveDepartments={saveDepartments}
           onConnectOutlook={() => setShowOutlookConsent(true)}
           onDisconnectOutlook={() => saveSettings({ outlookConnected: false })}
+          onOpenPrecedents={() => { setShowSettings(false); setShowPrecedents({ focus: null }); }}
         />
       )}
       {showChangePassword && <ChangePasswordForm onClose={() => setShowChangePassword(false)} />}
@@ -2953,7 +3007,7 @@ function computeStatement(matter) {
   const n = (v) => (v === "" || v === null || v === undefined ? 0 : Number(v));
   const costs = m.costs || [];
   const net = costs.reduce((t, c) => t + n(c.amount), 0);
-  const vat = Math.round(costs.filter((c) => c.vat).reduce((t, c) => t + n(c.amount), 0) * 0.2 * 100) / 100;
+  const vat = Math.round(costs.filter((c) => c.vat).reduce((t, c) => t + n(c.amount), 0) * vatRate() * 100) / 100;
   const fees = net + vat;
   if (matter.type === "Purchase") {
     const total = n(matter.price) + n(m.sdlt) + fees;
@@ -4239,7 +4293,7 @@ function DepartmentsSetting({ isAdmin, departments, onSave }) {
   );
 }
 
-function SettingsPanel({ isAdmin, settings, matters, onClose, onSave, onSaveDepartments, onConnectOutlook, onDisconnectOutlook }) {
+function SettingsPanel({ isAdmin, settings, matters, onClose, onSave, onSaveDepartments, onConnectOutlook, onDisconnectOutlook, onOpenPrecedents }) {
   const [domain, setDomain] = useState(settings.domain);
   const [staleDays, setStaleDays] = useState(settings.staleDays);
   const [currentUser, setCurrentUser] = useState(settings.currentUser);
@@ -4333,6 +4387,14 @@ function SettingsPanel({ isAdmin, settings, matters, onClose, onSave, onSaveDepa
             Stage moves need the fee earner's sign-off
           </label>
           {!isAdmin && <p style={{ fontSize: 11.5, color: "var(--slate)", marginBottom: 0 }}>Only an admin can change this.</p>}
+        </div>
+
+        <div className="ac-card">
+          <h3><BookOpen size={12} /> Precedents &amp; legal figures</h3>
+          <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
+            Keep the standard letters and the figures the system calculates with (VAT, stamp duty) in line with current law: edit the wording, enter new rates, and see who reviews what and when.
+          </p>
+          <button className="ac-addbtn" onClick={onOpenPrecedents}><BookOpen size={13} /> Open precedents &amp; legal figures</button>
         </div>
 
         <DepartmentsSetting isAdmin={isAdmin} departments={settings.departments || ["conveyancing"]} onSave={onSaveDepartments} />
@@ -4609,7 +4671,7 @@ function SdltCalculator({ price, buyerType, nonResident, sdlt, onChange }) {
             </div>
           ))}
           {result.notes.map((n) => <div key={n} className="ac-sdlt-note">{n}</div>)}
-          <div className="ac-sdlt-note">England &amp; Northern Ireland rates from {RATES_AS_OF}. Check the HMRC calculator for unusual cases (mixed use, linked or multiple dwellings, companies). Not for Scotland or Wales.</div>
+          <div className="ac-sdlt-note">England &amp; Northern Ireland rates from {ratesAsOf()}. Check the HMRC calculator for unusual cases (mixed use, linked or multiple dwellings, companies). Not for Scotland or Wales.</div>
         </div>
       )}
     </div>
@@ -4747,7 +4809,7 @@ function CompletionFigures({ type, money, onChange }) {
   const costs = money.costs || [];
   const setCost = (i, patch) => onChange({ costs: costs.map((c, j) => (j === i ? { ...c, ...patch } : c)) });
   const net = costs.reduce((t, c) => t + (Number(c.amount) || 0), 0);
-  const vat = costs.filter((c) => c.vat).reduce((t, c) => t + (Number(c.amount) || 0), 0) * 0.2;
+  const vat = costs.filter((c) => c.vat).reduce((t, c) => t + (Number(c.amount) || 0), 0) * vatRate();
   const field = (key, label) => (
     <div className="ac-field">
       <label>{label}</label>
@@ -6347,7 +6409,7 @@ function UndertakingsPanel({ onClose, onOpenMatter }) {
   );
 }
 
-function GlobalTasksPanel({ matters, settings, onClose, onOpenMatter, onGoToTask, onCompleteTask }) {
+function GlobalTasksPanel({ matters, settings, onClose, onOpenMatter, onGoToTask, onCompleteTask, reviewsDue = [], onOpenReview }) {
   const today = new Date();
   const [mine, setMine] = useState(true);
   const [openTasks, setOpenTasks] = useState([]);
@@ -6391,6 +6453,10 @@ function GlobalTasksPanel({ matters, settings, onClose, onOpenMatter, onGoToTask
             </div>
           );
         })}
+
+        <h3 style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--slate)", margin: "24px 0 10px" }}>Precedents &amp; legal figures to review ({reviewsDue.length})</h3>
+        <p style={{ fontSize: 11.5, color: "var(--slate-light)", marginTop: -4, marginBottom: 12 }}>Check these against current law — yours, or with no owner if you're an admin.</p>
+        <ReviewsDueList items={reviewsDue} onOpen={onOpenReview} />
 
         <h3 style={{ fontSize: 11, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--slate)", margin: "24px 0 10px" }}>Files needing review ({stale.length})</h3>
         <p style={{ fontSize: 11.5, color: "var(--slate-light)", marginTop: -4, marginBottom: 12 }}>Matters with no logged activity for {settings.staleDays}+ days.</p>

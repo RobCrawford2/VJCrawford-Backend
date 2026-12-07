@@ -10,7 +10,7 @@ import { notify, confirmAction } from "./notify";
  */
 
 export const FUNDING_LABELS = { hourly: "Hourly rate", fixed_fee: "Fixed fee", cfa: "No win, no fee (CFA)", legal_aid: "Legal aid" };
-const VAT_RATE = 0.2;
+import { vatRate } from "./figures";
 const money = (n) => `£${Number(n || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const todayStr = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
 const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
@@ -161,7 +161,7 @@ function DraftBillForm({ matter, entries, onCancel, onCreated }) {
   const timeValue = unbilled.filter((e) => chosen.includes(e.id)).reduce((t, e) => t + Number(e.amount), 0);
   const profit = useOverride && override !== "" ? Number(override) : timeValue;
   const disbTotal = disb.reduce((t, d) => t + (Number(d.amount) || 0), 0);
-  const vat = Math.round((profit + disb.filter((d) => d.vat).reduce((t, d) => t + (Number(d.amount) || 0), 0)) * VAT_RATE * 100) / 100;
+  const vat = Math.round((profit + disb.filter((d) => d.vat).reduce((t, d) => t + (Number(d.amount) || 0), 0)) * vatRate() * 100) / 100;
   const toggle = (id) => setChosen((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   async function submit(e) {

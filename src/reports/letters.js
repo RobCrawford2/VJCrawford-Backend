@@ -9,8 +9,10 @@ const {
   Table, TableRow, TableCell, WidthType, BorderStyle, ShadingType,
 } = require("docx");
 
+const { render, renderInline } = require("./precedentEngine");
+
 const FONT = "Calibri";
-const VAT_RATE = 0.2;
+const DEFAULT_VAT_PERCENT = 20; // used only if no rate is passed in (see config/legalFigures.js)
 
 const formatDate = (d) =>
   d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" }) : null;
@@ -30,21 +32,20 @@ const bold = (parts) => para(parts, { run: { bold: true } });
 const bullet = (parts) => new Paragraph({ children: runs(Array.isArray(parts) ? parts : [parts]), bullet: { level: 0 }, spacing: { after: 80 } });
 const orPh = (value, placeholder) => (value ? value : { ph: placeholder });
 
-const typeWord = (m) => (m.type === "Sale" ? "sale" : m.type === "Purchase" ? "purchase" : "remortgage");
 
 /** Letterhead, date, addressee block, reference and subject line. */
 function letterTop(ctx, { to, subject, salutation }) {
   const { matter: m, firm, feeEarner } = ctx;
   return [
-    para([{ ph: "DRAFT — check and complete every highlighted section, then delete this line before sending" }]),
+    para([{ ph: `DRAFT — check and complete every highlighted section, then delete this line before sending${ctx.reviewWarning ? `. ${ctx.reviewWarning}` : ""}` }]),
     new Paragraph({ children: runs([firm.name], { bold: true, size: 32 }), spacing: { after: 40 } }),
     para([{ ph: "Firm address, telephone, email, SRA number" }]),
     para(formatDate(new Date()), { p: { alignment: AlignmentType.RIGHT } }),
     ...to.map((line) => new Paragraph({ children: runs(Array.isArray(line) ? line : [line]) })),
     para(""),
     para([`Our ref: ${m.reference}${feeEarner ? ` / ${feeEarner}` : ""}`]),
-    para(["Dear ", salutation, ","]),
-    new Paragraph({ children: runs([subject], { bold: true }), spacing: { before: 80, after: 200 } }),
+    para(["Dear ", ...[].concat(salutation), ","]),
+    new Paragraph({ children: runs([].concat(subject), { bold: true }), spacing: { before: 80, after: 200 } }),
   ];
 }
 
@@ -66,9 +67,9 @@ function clientAddress(m) {
   return lines.map((l) => (typeof l === "string" ? l : [l]));
 }
 
-function costLines(m) {
+function costLines(m, vatPercent = DEFAULT_VAT_PERCENT) {
   const costs = Array.isArray(m.costs) ? m.costs : [];
-  const vat = costs.filter((c) => c.vat).reduce((s, c) => s + num(c.amount), 0) * VAT_RATE;
+  const vat = costs.filter((c) => c.vat).reduce((s, c) => s + num(c.amount), 0) * (vatPercent / 100);
   const net = costs.reduce((s, c) => s + num(c.amount), 0);
   return { costs, vat: Math.round(vat * 100) / 100, net, total: Math.round((net + vat) * 100) / 100 };
 }
@@ -104,7 +105,7 @@ function statementTable(rows) {
 
 function completionStatement(ctx) {
   const m = ctx.matter;
-  const c = costLines(m);
+  const c = costLines(m, ctx.vatPercent);
   const rows = [];
   const add = (label, amount, opts = {}) => rows.push({ label, amount, ...opts });
   const sign = (v) => (v < 0 ? `(${money(-v)})` : money(v));
@@ -114,7 +115,7 @@ function completionStatement(ctx) {
     add("Purchase price", money(m.price));
     add(["Stamp Duty Land Tax"], m.sdlt === null || m.sdlt === undefined ? null : money(m.sdlt));
     c.costs.forEach((x) => add(`${x.description}${x.vat ? "" : " (no VAT)"}`, money(x.amount), { indent: true }));
-    if (c.vat) add("VAT at 20%", money(c.vat), { indent: true });
+    if (c.vat) add(`VAT at ${ctx.vatPercent ?? DEFAULT_VAT_PERCENT}%`, money(c.vat), { indent: true });
     const total = num(m.price) + num(m.sdlt) + c.total;
     add("Total required", money(total), { total: true });
     if (m.lender || m.mortgage_advance) add(`Less: mortgage advance${m.lender ? ` from ${m.lender}` : ""}`, m.mortgage_advance === null ? null : `(${money(m.mortgage_advance)})`);
@@ -126,7 +127,7 @@ function completionStatement(ctx) {
     add("Less: redemption of your mortgage", m.redemption_amount === null || m.redemption_amount === undefined ? null : `(${money(m.redemption_amount)})`);
     add("Less: estate agent's fee (including VAT)", m.agent_fee === null || m.agent_fee === undefined ? null : `(${money(m.agent_fee)})`);
     c.costs.forEach((x) => add(`Less: ${x.description}${x.vat ? "" : " (no VAT)"}`, `(${money(x.amount)})`, { indent: true }));
-    if (c.vat) add("Less: VAT at 20%", `(${money(c.vat)})`, { indent: true });
+    if (c.vat) add(`Less: VAT at ${ctx.vatPercent ?? DEFAULT_VAT_PERCENT}%`, `(${money(c.vat)})`, { indent: true });
     if (num(m.funds_received)) add("Add: money received from you on account", money(m.funds_received));
     balance = num(m.price) - num(m.redemption_amount) - num(m.agent_fee) - c.total + num(m.funds_received);
     add(balance >= 0 ? "Balance due to you on completion" : "Balance required from you", money(Math.abs(balance)), { total: true });
@@ -134,7 +135,7 @@ function completionStatement(ctx) {
     add(`New mortgage advance${m.lender ? ` from ${m.lender}` : ""}`, m.mortgage_advance === null || m.mortgage_advance === undefined ? null : money(m.mortgage_advance));
     add("Less: redemption of your existing mortgage", m.redemption_amount === null || m.redemption_amount === undefined ? null : `(${money(m.redemption_amount)})`);
     c.costs.forEach((x) => add(`Less: ${x.description}${x.vat ? "" : " (no VAT)"}`, `(${money(x.amount)})`, { indent: true }));
-    if (c.vat) add("Less: VAT at 20%", `(${money(c.vat)})`, { indent: true });
+    if (c.vat) add(`Less: VAT at ${ctx.vatPercent ?? DEFAULT_VAT_PERCENT}%`, `(${money(c.vat)})`, { indent: true });
     if (num(m.funds_received)) add("Add: money received from you on account", money(m.funds_received));
     balance = num(m.mortgage_advance) - num(m.redemption_amount) - c.total + num(m.funds_received);
     add(balance >= 0 ? "Balance due to you on completion" : "Balance required from you", money(Math.abs(balance)), { total: true });
@@ -167,143 +168,143 @@ function completionStatement(ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// Letters
+// Letters — the wording is a precedent the firm can edit (see precedentEngine.js).
+// `standard` is the system's own wording, used until the firm saves its own.
 // ---------------------------------------------------------------------------
+
+const agentAddress = (m) => [[orPh(m.estate_agent, "estate agent")], [{ ph: "agent's address" }]];
+const otherSideAddress = (m) => [[orPh(m.other_side_solicitor, "other side's solicitors")], [{ ph: "their address / email" }]];
+const lenderAddress = () => [[{ ph: "Existing lender's name" }], [{ ph: "lender's redemptions address" }]];
 
 const LETTERS = {
   "client-care": {
     title: "Client care letter",
-    build(ctx) {
-      const { matter: m, supervisor } = ctx;
-      const c = costLines(m);
-      const body = [
-        ...letterTop(ctx, { to: clientAddress(m), subject: `Your ${typeWord(m)} of ${m.address}`, salutation: orPh(m.client_salutation, "client salutation") }),
-        para(`Thank you for instructing us to act for you in the ${typeWord(m)} of ${m.address}${m.price ? ` for ${money(m.price)}` : ""}. This letter sets out who will deal with your matter, our charges, and what we need from you.`),
-        bold("Who will deal with your matter"),
-        para([orPh(ctx.feeEarner, "fee earner"), " will have day-to-day conduct of your matter", supervisor ? `, supervised by ${supervisor}` : "", ". If they are unavailable, another member of our team will help."]),
-        bold("Our charges"),
-      ];
-      if (c.costs.length) {
-        c.costs.forEach((x) => body.push(bullet(`${x.description}: ${money(x.amount)}${x.vat ? " plus VAT" : ""}`)));
-        body.push(para(`Total, including VAT of ${money(c.vat)}: ${money(c.total)}.`));
-      } else {
-        body.push(para([{ ph: "Set out the fee, VAT and expected disbursements (or refer to the enclosed estimate)" }]));
-      }
-      body.push(
-        para("If the transaction becomes more complicated than expected we will tell you before any extra cost is incurred."),
-        bold("What we need from you"),
-        bullet("Proof of your identity and address, so we can carry out the checks the law requires."),
-        bullet("Evidence of where the money for this transaction is coming from (source of funds)."),
-        bullet("The signed copy of this letter and our terms of business."),
-        bold("Protecting your money"),
-        para("Criminals target home buyers and sellers by email. We will never change our bank details by email. Before sending us any money, call us on a number you already have to check the details."),
-        bold("Complaints"),
-        para([{ ph: "Complaints procedure, Legal Ombudsman details and time limits" }]),
-        ...signOff(ctx),
-      );
-      return body;
+    to: clientAddress,
+    standard: {
+      salutation: "{{client_salutation}}",
+      subject: "Your {{matter_type}} of {{address}}",
+      body: `Thank you for instructing us to act for you in the {{matter_type}} of {{address}}{{#if price}} for {{price}}{{/if}}. This letter sets out who will deal with your matter, our charges, and what we need from you.
+## Who will deal with your matter
+{{fee_earner}} will have day-to-day conduct of your matter{{#if supervisor}}, supervised by {{supervisor}}{{/if}}. If they are unavailable, another member of our team will help.
+## Our charges
+{{costs}}
+If the transaction becomes more complicated than expected we will tell you before any extra cost is incurred.
+## What we need from you
+- Proof of your identity and address, so we can carry out the checks the law requires.
+- Evidence of where the money for this transaction is coming from (source of funds).
+- The signed copy of this letter and our terms of business.
+## Protecting your money
+Criminals target home buyers and sellers by email. We will never change our bank details by email. Before sending us any money, call us on a number you already have to check the details.
+## Complaints
+[[Complaints procedure, Legal Ombudsman details and time limits]]`,
     },
   },
 
   "agent-initial": {
     title: "Initial letter to estate agent",
-    build(ctx) {
-      const m = ctx.matter;
-      return [
-        ...letterTop(ctx, { to: [m.estate_agent || { ph: "estate agent" }].map((l) => [l]).concat([[{ ph: "agent's address" }]]), subject: `${m.address}${m.price ? ` — ${money(m.price)}` : ""}`, salutation: "Sirs" }),
-        para(`We confirm that we act for ${m.client} in connection with the ${typeWord(m)} of the above property.`),
-        para(["Please send us a copy of the memorandum of sale, including the details of the other party and their solicitors", m.other_side_solicitor ? ` (we understand these are ${m.other_side_solicitor})` : "", ", and let us know of any chain."]),
-        para("We will keep you informed of progress. Please contact us if you have any questions."),
-        ...signOff(ctx),
-      ];
+    to: agentAddress,
+    standard: {
+      salutation: "Sirs",
+      subject: "{{address}}{{#if price}} — {{price}}{{/if}}",
+      body: `We confirm that we act for {{client}} in connection with the {{matter_type}} of the above property.
+Please send us a copy of the memorandum of sale, including the details of the other party and their solicitors{{#if other_side_solicitor}} (we understand these are {{other_side_solicitor}}){{/if}}, and let us know of any chain.
+We will keep you informed of progress. Please contact us if you have any questions.`,
     },
   },
 
   "other-side-initial": {
     title: "Initial letter to other side's solicitors",
-    build(ctx) {
-      const m = ctx.matter;
-      const buying = m.type === "Purchase";
-      return [
-        ...letterTop(ctx, { to: [[orPh(m.other_side_solicitor, "other side's solicitors")], [{ ph: "their address / email" }]], subject: `${m.address}${m.price ? ` — ${money(m.price)}` : ""}`, salutation: "Colleagues" }),
-        para(`We act for ${m.client}, the ${buying ? "buyer" : "seller"}, in this matter and understand that you act for the ${buying ? "seller" : "buyer"}.`),
-        buying
-          ? para("Please send us the draft contract and contract pack, including official copies of the title, the Property Information Form (TA6), the Fittings and Contents Form (TA10) and, if leasehold, the Leasehold Information Form (TA7) and lease.")
-          : para("We enclose the draft contract and contract pack and look forward to receiving your enquiries."),
-        para(["Our client's target exchange date is ", m.target_exchange ? formatDate(m.target_exchange) : { ph: "date" }, " with completion on ", m.target_completion ? formatDate(m.target_completion) : { ph: "date" }, "."]),
-        para("Please confirm that you are a member of the Law Society's Conveyancing Quality Scheme (or equivalent) and that you will deal with this matter under the Law Society Conveyancing Protocol."),
-        ...signOff(ctx),
-      ];
+    to: otherSideAddress,
+    standard: {
+      salutation: "Colleagues",
+      subject: "{{address}}{{#if price}} — {{price}}{{/if}}",
+      body: `We act for {{client}}, the {{our_side}}, in this matter and understand that you act for the {{other_side}}.
+{{#if purchase}}Please send us the draft contract and contract pack, including official copies of the title, the Property Information Form (TA6), the Fittings and Contents Form (TA10) and, if leasehold, the Leasehold Information Form (TA7) and lease.{{else}}We enclose the draft contract and contract pack and look forward to receiving your enquiries.{{/if}}
+Our client's target exchange date is {{target_exchange}} with completion on {{target_completion}}.
+Please confirm that you are a member of the Law Society's Conveyancing Quality Scheme (or equivalent) and that you will deal with this matter under the Law Society Conveyancing Protocol.`,
     },
   },
 
   "exchange-confirmation": {
     title: "Exchange confirmation to client",
-    build(ctx) {
-      const m = ctx.matter;
-      return [
-        ...letterTop(ctx, { to: clientAddress(m), subject: `Your ${typeWord(m)} of ${m.address} — contracts exchanged`, salutation: orPh(m.client_salutation, "client salutation") }),
-        para(["We are pleased to confirm that contracts were exchanged on ", m.actual_exchange ? formatDate(m.actual_exchange) : { ph: "date of exchange" }, ". You are now legally bound to ", m.type === "Purchase" ? "buy" : "sell", " the property."]),
-        para(["Completion is fixed for ", m.target_completion ? formatDate(m.target_completion) : { ph: "completion date" }, "."]),
-        ...(m.type === "Purchase"
-          ? [
-              para("Your buildings insurance should now be in place. On completion we will send the purchase money, and the estate agent will release the keys once we confirm completion."),
-              para(["Before completion we will send you a completion statement showing any balance due. Please make sure it reaches our client account ", { ph: "number" }, " working days before completion."]),
-            ]
-          : [
-              para("Please make sure you have vacated the property, and that it is left as agreed in the contract, by the time completion takes place. Leave the keys with the estate agent."),
-              para("On completion we will redeem your mortgage and send the balance of the sale proceeds to your verified bank account."),
-            ]),
-        ...signOff(ctx),
-      ];
+    to: clientAddress,
+    standard: {
+      salutation: "{{client_salutation}}",
+      subject: "Your {{matter_type}} of {{address}} — contracts exchanged",
+      body: `We are pleased to confirm that contracts were exchanged on {{actual_exchange}}. You are now legally bound to {{#if purchase}}buy{{else}}sell{{/if}} the property.
+Completion is fixed for {{target_completion}}.
+{{#if purchase}}
+Your buildings insurance should now be in place. On completion we will send the purchase money, and the estate agent will release the keys once we confirm completion.
+Before completion we will send you a completion statement showing any balance due. Please make sure it reaches our client account [[number]] working days before completion.
+{{else}}
+Please make sure you have vacated the property, and that it is left as agreed in the contract, by the time completion takes place. Leave the keys with the estate agent.
+On completion we will redeem your mortgage and send the balance of the sale proceeds to your verified bank account.
+{{/if}}`,
     },
   },
 
   "completion-confirmation": {
     title: "Completion confirmation to client",
-    build(ctx) {
-      const m = ctx.matter;
-      return [
-        ...letterTop(ctx, { to: clientAddress(m), subject: `Your ${typeWord(m)} of ${m.address} — completed`, salutation: orPh(m.client_salutation, "client salutation") }),
-        para(["We are pleased to confirm that your ", typeWord(m), " completed on ", m.actual_completion ? formatDate(m.actual_completion) : { ph: "completion date" }, "."]),
-        ...(m.type === "Purchase"
-          ? [
-              para("The keys are available from the estate agent. We will now pay the Stamp Duty Land Tax and register you as the owner at HM Land Registry, and will send you a copy of the updated title once registration is complete."),
-            ]
-          : m.type === "Sale"
-            ? [para(["We have redeemed your mortgage and ", { ph: "sent the balance of £… to your account ending …" }, ". Please let us know when it arrives."])]
-            : [para("The new mortgage has been drawn down and your previous mortgage redeemed. We will register the new charge at HM Land Registry and confirm once this is complete.")]),
-        para("Thank you for instructing us. It has been a pleasure to act for you."),
-        ...signOff(ctx),
-      ];
+    to: clientAddress,
+    standard: {
+      salutation: "{{client_salutation}}",
+      subject: "Your {{matter_type}} of {{address}} — completed",
+      body: `We are pleased to confirm that your {{matter_type}} completed on {{actual_completion}}.
+{{#if purchase}}
+The keys are available from the estate agent. We will now pay the Stamp Duty Land Tax and register you as the owner at HM Land Registry, and will send you a copy of the updated title once registration is complete.
+{{/if}}
+{{#if sale}}
+We have redeemed your mortgage and [[sent the balance of £… to your account ending …]]. Please let us know when it arrives.
+{{/if}}
+{{#if remortgage}}
+The new mortgage has been drawn down and your previous mortgage redeemed. We will register the new charge at HM Land Registry and confirm once this is complete.
+{{/if}}
+Thank you for instructing us. It has been a pleasure to act for you.`,
     },
   },
 
   "redemption-request": {
     title: "Redemption statement request to lender",
-    build(ctx) {
-      const m = ctx.matter;
-      return [
-        ...letterTop(ctx, { to: [[{ ph: "Existing lender's name" }], [{ ph: "lender's redemptions address" }]], subject: `Redemption statement — ${m.client} — ${m.address}`, salutation: "Sirs" }),
-        para(["Mortgage account number: ", { ph: "account number" }]),
-        para(`We act for ${m.client} in connection with the ${m.type === "Remortgage" ? "remortgage" : "sale"} of the above property.`),
-        para(["Please let us have a redemption statement for completion on ", m.target_completion ? formatDate(m.target_completion) : { ph: "completion date" }, ", showing the daily rate of interest after that date and your bank details for payment."]),
-        para("We enclose our client's signed authority for you to deal with us."),
-        ...signOff(ctx),
-      ];
+    to: lenderAddress,
+    standard: {
+      salutation: "Sirs",
+      subject: "Redemption statement — {{client}} — {{address}}",
+      body: `Mortgage account number: [[account number]]
+We act for {{client}} in connection with the {{#if remortgage}}remortgage{{else}}sale{{/if}} of the above property.
+Please let us have a redemption statement for completion on {{target_completion}}, showing the daily rate of interest after that date and your bank details for payment.
+We enclose our client's signed authority for you to deal with us.`,
     },
   },
 };
 
+/** Builds a letter's paragraphs from its wording (the firm's version, or the standard one). */
+function buildLetter(def, ctx) {
+  const w = ctx.wording || def.standard;
+  const blocks = render(w.body, ctx).map((b) =>
+    b.kind === "heading" ? para(b.parts, { run: { bold: true } }) : b.kind === "bullet" ? bullet(b.parts) : para(b.parts)
+  );
+  return [
+    ...letterTop(ctx, { to: def.to(ctx.matter), subject: renderInline(w.subject, ctx), salutation: renderInline(w.salutation, ctx) }),
+    ...blocks,
+    ...signOff(ctx),
+  ];
+}
+
 const DOCUMENTS = {
   "completion-statement": { title: "Completion statement", build: completionStatement },
-  ...LETTERS,
+  ...Object.fromEntries(Object.entries(LETTERS).map(([k, d]) => [k, { ...d, build: (ctx) => buildLetter(d, ctx) }])),
 };
 
-/** ctx: { matter, firm: { name }, feeEarner: name|null, supervisor: name|null } */
-async function buildDocument(template, ctx) {
+/**
+ * ctx: { matter, firm: { name }, feeEarner: name|null, supervisor: name|null,
+ *        vatPercent, wording: { salutation, subject, body } | null (letters: the firm's version),
+ *        reviewWarning: text | null (added to the DRAFT line) }
+ */
+async function buildDocument(template, rawCtx) {
   const def = DOCUMENTS[template];
   if (!def) return null;
+  const vatPercent = rawCtx.vatPercent ?? DEFAULT_VAT_PERCENT;
+  const ctx = { ...rawCtx, vatPercent, costs: costLines(rawCtx.matter, vatPercent) };
   const doc = new Document({
     creator: ctx.firm.name,
     title: `${def.title} — ${ctx.matter.address}`,
@@ -315,8 +316,11 @@ async function buildDocument(template, ctx) {
 
 const TEMPLATE_LIST = Object.entries(DOCUMENTS).map(([key, d]) => ({ key, title: d.title }));
 
+/** The letters whose wording the firm can edit: key → { title, standard }. */
+const PRECEDENTS = Object.fromEntries(Object.entries(LETTERS).map(([k, d]) => [k, { title: d.title, standard: d.standard, department: "conveyancing" }]));
+
 module.exports = {
-  buildDocument, TEMPLATE_LIST, costLines,
+  buildDocument, TEMPLATE_LIST, costLines, PRECEDENTS,
   // Shared with the other Word drafts (estate accounts, private client letters).
   helpers: { FONT, formatDate, money, num, runs, para, bold, bullet, orPh, letterTop, signOff, clientAddress, statementTable },
 };

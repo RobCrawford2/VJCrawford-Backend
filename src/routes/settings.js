@@ -4,6 +4,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { AREAS, AREA_BY_KEY } = require("../config/areas");
 const { providerList, PROVIDERS } = require("../integrations/searchProviders");
+const { calculationFigures } = require("../services/compliance");
 
 /** Each switched-on department's standard document folders (the firm's own list, or the default). */
 async function folderTemplates(firmId, departments) {
@@ -51,6 +52,8 @@ router.get(
       departments,
       folderTemplates: await folderTemplates(req.user.firmId, departments),
       searchProviders: providerList(),
+      // Legal figures the screens calculate with (VAT rate, SDLT rates) — see Precedents & legal figures.
+      figures: await calculationFigures(req.user.firmId),
       // Every department the system supports, with its matter types and stages.
       areas: AREAS.map(({ key, name, prefix, types, stages, typeStages, typeStageHints, deadlines, defaultFunding }) =>
         ({ key, name, prefix, types, stages, typeStages, typeStageHints, deadlines, defaultFunding })),

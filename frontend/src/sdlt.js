@@ -1,25 +1,18 @@
 /**
  * Stamp Duty Land Tax for residential purchases in England and Northern
- * Ireland. Rates as in force from 1 April 2025 — update RATES (and
- * RATES_AS_OF) here if HMRC changes them. Scotland (LBTT) and Wales (LTT)
- * have their own taxes and aren't covered.
+ * Ireland. The rates come from the firm's legal figures (Precedents & legal
+ * figures page), so a change by HMRC is made there, not here. Scotland (LBTT)
+ * and Wales (LTT) have their own taxes and aren't covered.
  *
  * This is a guide for the fee earner, not a substitute for checking the
  * HMRC calculator on unusual transactions (mixed use, linked transactions,
  * shared ownership, multiple dwellings, companies, etc.).
  */
 
-export const RATES_AS_OF = "1 April 2025";
+import { sdltRates, sdltAsOf } from "./figures";
 
-const RATES = {
-  // [upper limit of band, rate %]
-  standard: [[125000, 0], [250000, 2], [925000, 5], [1500000, 10], [Infinity, 12]],
-  firstTime: [[300000, 0], [500000, 5]],
-  firstTimeMaxPrice: 500000,
-  additionalSurcharge: 5, // higher rates for additional dwellings
-  additionalMinPrice: 40000,
-  nonResidentSurcharge: 2,
-};
+/** The date the rates in use took effect, e.g. "1 April 2025". */
+export const ratesAsOf = sdltAsOf;
 
 export const BUYER_TYPES = [
   { value: "standard", label: "Standard (moving home / only property)" },
@@ -35,6 +28,7 @@ export function calculateSdlt(price, { buyerType = "standard", nonResident = fal
   const p = Number(price);
   if (!Number.isFinite(p) || p <= 0) return { total: 0, bands: [], notes: ["Enter the purchase price."] };
 
+  const RATES = sdltRates();
   const notes = [];
   let bands = RATES.standard;
   let surcharge = 0;
