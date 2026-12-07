@@ -176,6 +176,10 @@ router.post(
   asyncHandler(async (req, res) => {
     const client = await findVisibleClient(req.user, req.params.id);
     if (!client) return res.status(404).json({ error: "Client not found." });
+    // The AML risk assessment is a fee earner's judgment (support staff can collect the ID documents).
+    if (req.user.role === "secretary" || req.user.role === "assistant") {
+      return res.status(403).json({ error: "The ID check and AML risk level must be recorded by a fee earner or supervisor." });
+    }
     const { verifiedOn, method, riskLevel } = req.body;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(verifiedOn || ""))) return res.status(400).json({ error: "Enter the date ID was checked." });
     if (!ID_METHODS.includes(method)) return res.status(400).json({ error: "Choose how ID was checked." });

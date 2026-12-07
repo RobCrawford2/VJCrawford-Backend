@@ -74,6 +74,8 @@ export const api = {
   getMatter: (id) => request(`/matters/${id}`),
   getReportOnTitle: (id) => request(`/matters/${id}/report-on-title`, { blob: true }),
   getDocumentTemplates: () => request("/matters/document-templates"),
+  confirmPreExchangeReview: (id) => request(`/matters/${id}/pre-exchange-review/confirm`, { method: "POST" }),
+  resetPreExchangeReview: (id) => request(`/matters/${id}/pre-exchange-review/reset`, { method: "POST" }),
   generateDocument: (id, template) => request(`/matters/${id}/generate/${template}`, { blob: true }),
   // Precedents & legal figures (keeping standard documents in line with the law)
   getCompliance: () => request("/compliance"),

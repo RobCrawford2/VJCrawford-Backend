@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Search, Plus, ShieldCheck, AlertTriangle, CheckCircle2, Users, ChevronRight, Trash2, UserPlus } from "lucide-react";
 import { api } from "./api";
+import { isSupportStaff } from "./session";
 import { adaptClient } from "./adapters";
 import { notify, confirmAction } from "./notify";
 import { partyRoles } from "./areas";
@@ -230,7 +231,7 @@ export function MatterClientsCard({ matter, users, onChanged, onOpenClient }) {
             <div><IdStatus client={c} /></div>
           </div>
           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-            <button type="button" className="ac-tablebtn" onClick={() => setIdFor(c)}><ShieldCheck size={12} /> {c.idVerifiedOn ? "Update ID check" : "Record ID check"}</button>
+            {!isSupportStaff() && <button type="button" className="ac-tablebtn" onClick={() => setIdFor(c)}><ShieldCheck size={12} /> {c.idVerifiedOn ? "Update ID check" : "Record ID check"}</button>}
             {matter.clients.length > 1 && <button type="button" className="ac-iconbtn" onClick={() => remove(c)} aria-label={`Remove ${c.name}`}><Trash2 size={13} /></button>}
           </div>
         </div>
@@ -343,7 +344,7 @@ function ClientDetail({ clientId, onBack, onOpenMatter, onChanged }) {
       <div style={{ marginBottom: 12 }}><IdStatus client={client} />{client.idMethod && <span style={{ fontSize: 12, color: "var(--slate)" }}> · {client.idMethod}{client.idVerifiedByName ? ` · by ${client.idVerifiedByName}` : ""}</span>}</div>
       <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
         <button type="button" className="ac-tablebtn" onClick={() => { setF({ name: client.name, email: client.email, phone: client.phone, salutation: client.salutation, dateOfBirth: client.dateOfBirth, companyNumber: client.companyNumber, address: client.address, notes: client.notes }); setEditing(true); }}>Edit details</button>
-        <button type="button" className="ac-tablebtn primary" onClick={() => setIdCheck(true)}><ShieldCheck size={12} /> {client.idVerifiedOn ? "Update ID check" : "Record ID check"}</button>
+        {!isSupportStaff() && <button type="button" className="ac-tablebtn primary" onClick={() => setIdCheck(true)}><ShieldCheck size={12} /> {client.idVerifiedOn ? "Update ID check" : "Record ID check"}</button>}
       </div>
       {editing ? (
         <form onSubmit={save} className="ac-card">

@@ -726,9 +726,12 @@ test("checks before exchange: review, mortgage offer and deposit must be in plac
   // Requests are refused for the same reasons
   assert.equal((await request(app).post(`/matters/${created.id}/stage-requests`).set(sarah).send({ stageIndex: 8 })).status, 400);
 
-  await request(app).patch(`/matters/${created.id}`).set(sarah).send({
-    preExchangeConfirmedBy: "Sarah Ncube", preExchangeConfirmedDate: "2026-10-09", mortgageOfferExpiry: "2027-01-31", depositReceivedDate: "2026-10-09",
-  });
+  // The confirmation can't be typed in through a plain update; it's recorded in the confirmer's own name.
+  assert.equal((await request(app).patch(`/matters/${created.id}`).set(sarah).send({ preExchangeConfirmedBy: "Someone Else" })).status, 400);
+  const confirmed = await request(app).post(`/matters/${created.id}/pre-exchange-review/confirm`).set(sarah);
+  assert.equal(confirmed.status, 200);
+  assert.equal(confirmed.body.pre_exchange_confirmed_by, "Sarah Ncube");
+  await request(app).patch(`/matters/${created.id}`).set(sarah).send({ mortgageOfferExpiry: "2027-01-31", depositReceivedDate: "2026-10-09" });
   assert.equal((await request(app).post(`/matters/${created.id}/stage`).set(sarah).send({ stageIndex: 8 })).status, 200);
   // Moving back and forth after exchange isn't re-checked
   assert.equal((await request(app).post(`/matters/${created.id}/stage`).set(sarah).send({ stageIndex: 9 })).status, 200);
@@ -1973,4 +1976,52 @@ test("precedents & legal figures: firm wording with versions, owners and reviews
   } finally {
     await cleanup();
   }
+});
+
+test("responsibilities: support staff prepare, fee earners and supervisors sign off, admins or supervisors reassign", async () => {
+  const marcus = { Authorization: `Bearer ${await tokenFor("marcus")}` };
+  const lucy = { Authorization: `Bearer ${await tokenFor("lucy")}` }; // Marcus's secretary
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const marcusId = (await request(app).get("/auth/me").set(marcus)).body.id;
+  const sarahId = (await pool.query(`SELECT id FROM users WHERE email = 'sarah@vjcrawfordlaw.co.uk'`)).rows[0].id;
+  const m = (await request(app).post("/matters").set(marcus).send({ address: "8 Duty Street", client: "Robin Client", type: "Purchase", feeEarnerId: marcusId })).body;
+  assert.equal((await request(app).get(`/matters/${m.id}`).set(lucy)).status, 200, "the secretary can see her fee earner's file");
+
+  // Pre-exchange review: only the fee earner (or supervisor) confirms it, in their own name.
+  assert.equal((await request(app).post(`/matters/${m.id}/pre-exchange-review/confirm`).set(lucy)).status, 403);
+  const ok = await request(app).post(`/matters/${m.id}/pre-exchange-review/confirm`).set(marcus);
+  assert.equal(ok.body.pre_exchange_confirmed_by, "Marcus Webb");
+  assert.equal((await request(app).post(`/matters/${m.id}/pre-exchange-review/reset`).set(lucy)).status, 403);
+
+  // Undertakings: the secretary can log one received, but can't give, discharge, edit or delete one.
+  assert.equal((await request(app).post(`/matters/${m.id}/undertakings`).set(lucy).send({ direction: "given", description: "To redeem the charge", party: "Seller's solicitors" })).status, 403);
+  const received = await request(app).post(`/matters/${m.id}/undertakings`).set(lucy).send({ direction: "received", description: "To discharge the seller's mortgage", party: "Seller's solicitors" });
+  assert.equal(received.status, 201);
+  const u = received.body.id;
+  assert.equal((await request(app).patch(`/matters/${m.id}/undertakings/${u}/discharge`).set(lucy).send({})).status, 403);
+  assert.equal((await request(app).patch(`/matters/${m.id}/undertakings/${u}`).set(lucy).send({ description: "Changed" })).status, 403);
+  assert.equal((await request(app).delete(`/matters/${m.id}/undertakings/${u}`).set(lucy)).status, 403);
+  assert.equal((await request(app).post(`/matters/${m.id}/undertakings`).set(marcus).send({ direction: "given", description: "To pay SDLT", party: "Seller's solicitors" })).status, 201);
+  assert.equal((await request(app).patch(`/matters/${m.id}/undertakings/${u}/discharge`).set(marcus).send({})).status, 200);
+
+  // Documents: the secretary can remove what she added, not the fee earner's documents.
+  const hers = (await request(app).post(`/matters/${m.id}/documents`).set(lucy).send({ name: "Duplicate scan", category: "Other" })).body;
+  const his = (await request(app).post(`/matters/${m.id}/documents`).set(marcus).send({ name: "Signed contract", category: "Other" })).body;
+  assert.equal((await request(app).delete(`/matters/${m.id}/documents/${his.id}`).set(lucy)).status, 403);
+  assert.equal((await request(app).delete(`/matters/${m.id}/documents/${hers.id}`).set(lucy)).status, 204);
+
+  // Reassigning the file: not the file's own team; an admin can.
+  let detail = (await request(app).get(`/matters/${m.id}`).set(marcus)).body;
+  assert.equal(detail.canReassign, false);
+  assert.equal((await request(app).patch(`/matters/${m.id}`).set(marcus).send({ feeEarnerId: sarahId })).status, 403);
+  assert.equal((await request(app).patch(`/matters/${m.id}`).set(lucy).send({ feeEarnerId: sarahId })).status, 403);
+  assert.equal((await request(app).patch(`/matters/${m.id}`).set(marcus).send({ feeEarnerId: marcusId, notes: "same team, other edits" })).status, 200, "sending the unchanged team is fine");
+  assert.equal((await request(app).get(`/matters/${m.id}`).set(david)).body.canReassign, true);
+  assert.equal((await request(app).patch(`/matters/${m.id}`).set(david).send({ supervisorId: sarahId })).status, 200);
+
+  // AML: the ID check and risk level are recorded by a fee earner, not support staff.
+  const clientId = (await request(app).get(`/matters/${m.id}`).set(marcus)).body.clients[0].id;
+  const check = { verifiedOn: "2026-12-01", method: "Passport", riskLevel: "low" };
+  assert.equal((await request(app).post(`/clients/${clientId}/id-check`).set(lucy).send(check)).status, 403);
+  assert.equal((await request(app).post(`/clients/${clientId}/id-check`).set(marcus).send(check)).status, 200);
 });

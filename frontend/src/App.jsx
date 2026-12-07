@@ -13,6 +13,7 @@ import { DictTextarea, DictationContext, dictationSupported } from "./Dictation"
 import { notify, confirmAction, Notifications } from "./notify";
 import { calculateSdlt, BUYER_TYPES, ratesAsOf } from "./sdlt";
 import { setFigures, vatRate } from "./figures";
+import { setCurrentRole } from "./session";
 import { PrecedentsPanel, ReviewsDueList } from "./Precedents";
 import { CONVEYANCING_STAGES, registerAreas, areaOf, areaName, allAreas, isConveyancing, isPrivateClient, isProbate, stagesOf, closedIndexOf, isClosed, describeLabel, partyRoles } from "./areas";
 import { ClientsPanel, MatterClientsCard, PartiesCard, ClientSearch, ConflictCheckStep, conflictStepProblem } from "./Clients";
@@ -548,6 +549,7 @@ export default function App() {
   const [showStandardTasks, setShowStandardTasks] = useState(false);
   const [pendingSignoffs, setPendingSignoffs] = useState([]);
   const [myTasks, setMyTasks] = useState([]);
+  setCurrentRole(authUser?.role);
   const [reviewsDue, setReviewsDue] = useState([]); // precedents / legal figures due a review, mine
   const [showPrecedents, setShowPrecedents] = useState(null); // null | { focus }
   const refreshMyTasks = useCallback(() => {
@@ -828,10 +830,9 @@ export default function App() {
     }
   }
 
-  async function confirmPreCompletionReview(id, confirmedBy) {
+  async function confirmPreCompletionReview(id) {
     try {
-      await api.updateMatter(id, { preExchangeConfirmedBy: confirmedBy, preExchangeConfirmedDate: todayISO() });
-      await api.addNote(id, `Pre-exchange review confirmed by ${confirmedBy}`);
+      await api.confirmPreExchangeReview(id); // recorded in the signed-in user's own name
       await afterMutation();
     } catch (err) {
       notify(err.message || "Couldn't confirm the review.");
@@ -840,8 +841,7 @@ export default function App() {
 
   async function resetPreCompletionReview(id) {
     try {
-      await api.updateMatter(id, { preExchangeConfirmedBy: "", preExchangeConfirmedDate: null });
-      await api.addNote(id, "Pre-exchange review reset — re-confirmation required");
+      await api.resetPreExchangeReview(id);
       await afterMutation();
     } catch (err) {
       notify(err.message || "Couldn't reset the review.");
@@ -2257,9 +2257,9 @@ export default function App() {
       {showConfirmReview && selected && (
         <ConfirmReviewForm
           matter={selected}
-          defaultName={settings.currentUser}
+          name={settings.currentUser}
           onClose={() => setShowConfirmReview(false)}
-          onConfirm={(name) => { confirmPreCompletionReview(selected.id, name); setShowConfirmReview(false); }}
+          onConfirm={() => { confirmPreCompletionReview(selected.id); setShowConfirmReview(false); }}
         />
       )}
       {showTasksPanel && (
@@ -3332,7 +3332,7 @@ function PreExchangeReview({ matter, onToggleChecklistItem, onConfirmReview, onR
                   <div style={{ background: "var(--success-bg)", color: "var(--success)", borderRadius: 3, padding: "9px 10px", fontSize: 12.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}>
                     <Check size={13} /> Reviewed by {matter.preCompletionReview.confirmedBy} on {formatDate(matter.preCompletionReview.confirmedDate)}
                   </div>
-                  <button className="ac-tablebtn" onClick={onResetReview}>Something changed — reset review</button>
+                  {matter.canSignOffStages && <button className="ac-tablebtn" onClick={onResetReview}>Something changed — reset review</button>}
                 </div>
               ) : (
                 <>
@@ -3361,14 +3361,18 @@ function PreExchangeReview({ matter, onToggleChecklistItem, onConfirmReview, onR
                         : <button className="ac-tablebtn" onClick={() => onSaveField({ depositReceivedDate: todayISO() })}>Mark received today</button>}
                     </div>
                   )}
-                  <button
-                    className="ac-submit"
-                    style={{ marginTop: 0 }}
-                    disabled={!preExchangeChecklist(matter).every((i) => matter.preCompletionReview.checkedItems.includes(i))}
-                    onClick={onConfirmReview}
-                  >
-                    <Check size={14} /> Confirm reviewed &amp; ready to exchange
-                  </button>
+                  {matter.canSignOffStages ? (
+                    <button
+                      className="ac-submit"
+                      style={{ marginTop: 0 }}
+                      disabled={!preExchangeChecklist(matter).every((i) => matter.preCompletionReview.checkedItems.includes(i))}
+                      onClick={onConfirmReview}
+                    >
+                      <Check size={14} /> Confirm reviewed &amp; ready to exchange
+                    </button>
+                  ) : (
+                    <p className="ac-muted small" style={{ margin: 0 }}>The fee earner or their supervisor confirms this review once the checklist is complete.</p>
+                  )}
                 </>
               )}
     </>
@@ -3819,8 +3823,10 @@ function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSet
                       <td className="mono">{formatDate(u.dateGiven)}</td>
                       <td><span className={`ac-pill ac-pill--${u.status === "Discharged" ? "closed" : "issue"}`}>{u.status}</span></td>
                       <td style={{ whiteSpace: "nowrap" }}>
-                        {u.status === "Outstanding" && <button className="ac-tablebtn" onClick={() => onDischargeUndertaking(u)}>Discharge</button>}
-                        <RowActions onEdit={() => onEditItem("undertakings", u)} onDelete={() => onDeleteItem("undertakings", u, `the undertaking “${u.description}”`)} />
+                        {matter.canSignOffStages && (<>
+                          {u.status === "Outstanding" && <button className="ac-tablebtn" onClick={() => onDischargeUndertaking(u)}>Discharge</button>}
+                          <RowActions onEdit={() => onEditItem("undertakings", u)} onDelete={() => onDeleteItem("undertakings", u, `the undertaking “${u.description}”`)} />
+                        </>)}
                       </td>
                     </tr>
                   ))}
@@ -5067,14 +5073,14 @@ function EditMatterForm({ matter, allMatters, users, onClose, onSave, section = 
         <div className="ac-row2">
           <div className="ac-field">
             <label>Fee earner</label>
-            <select value={f.feeEarnerId} onChange={set("feeEarnerId")}>
+            <select value={f.feeEarnerId} onChange={set("feeEarnerId")} disabled={!matter.canReassign} title={matter.canReassign ? "" : "Only an admin or the matter's supervisor can reassign the file"}>
               <option value="">— Select —</option>
               {users.filter((u) => (u.active !== false && isFeeEarnerRole(u.role) && worksIn(u, matter.department)) || u.id === f.feeEarnerId).map((u) => <option key={u.id} value={u.id}>{u.name}{u.active === false ? " (deactivated)" : ""}</option>)}
             </select>
           </div>
           <div className="ac-field">
             <label>Supervisor</label>
-            <select value={f.supervisorId} onChange={set("supervisorId")}>
+            <select value={f.supervisorId} onChange={set("supervisorId")} disabled={!matter.canReassign} title={matter.canReassign ? "" : "Only an admin or the matter's supervisor can reassign the file"}>
               <option value="">— Select —</option>
               {users.filter((u) => (u.active !== false && isFeeEarnerRole(u.role) && worksIn(u, matter.department)) || u.id === f.supervisorId).map((u) => <option key={u.id} value={u.id}>{u.name}{u.active === false ? " (deactivated)" : ""}</option>)}
             </select>
@@ -6147,17 +6153,10 @@ function DischargeUndertakingForm({ undertaking, onClose, onSave }) {
 /* Tasks & reminders                                                      */
 /* ---------------------------------------------------------------------- */
 
-function ConfirmReviewForm({ matter, defaultName, onClose, onConfirm }) {
-  const [name, setName] = useState(defaultName || "");
-  const [error, setError] = useState("");
-
+function ConfirmReviewForm({ matter, name, onClose, onConfirm }) {
   function submit(e) {
     e.preventDefault();
-    if (!name.trim()) {
-      setError("Enter your name to confirm.");
-      return;
-    }
-    onConfirm(name.trim());
+    onConfirm();
   }
 
   return (
@@ -6170,11 +6169,7 @@ function ConfirmReviewForm({ matter, defaultName, onClose, onConfirm }) {
         <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 0 }}>
           This confirms all {preExchangeChecklist(matter).length} checklist items have been reviewed on {matter.reference} — {matter.address} — and the file is ready to exchange contracts.
         </p>
-        <div className="ac-field">
-          <label>Reviewed by</label>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" autoFocus />
-        </div>
-        {error && <div style={{ color: "var(--danger)", fontSize: 12.5, marginBottom: 10 }}>{error}</div>}
+        <p style={{ fontSize: 12.5, marginTop: 0 }}>It will be recorded as confirmed by <strong>{name}</strong> today.</p>
         <button className="ac-submit" type="submit" onClick={submit}><Check size={14} /> Confirm review</button>
       </form>
     </div>

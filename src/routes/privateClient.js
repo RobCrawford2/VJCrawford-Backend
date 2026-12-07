@@ -470,6 +470,10 @@ custodyRouter.post(
   asyncHandler(async (req, res) => {
     const entry = await findCustody(req, res);
     if (!entry) return;
+    // Releasing an original will or deed needs the authority checked by a fee earner.
+    if (req.user.role === "secretary" || req.user.role === "assistant") {
+      return res.status(403).json({ error: "Only a fee earner, supervisor or admin can release documents from safe custody." });
+    }
     if (entry.withdrawn_on) return res.status(409).json({ error: "This has already been taken out of safe custody." });
     const { withdrawnOn, withdrawnTo } = req.body;
     if (!(validDate(String(withdrawnOn || "")))) return res.status(400).json({ error: "Give the date it was taken out." });
