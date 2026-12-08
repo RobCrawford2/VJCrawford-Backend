@@ -5,6 +5,7 @@ const { requireAuth, requireRole } = require("../middleware/auth");
 const { AREAS, AREA_BY_KEY } = require("../config/areas");
 const { providerList, PROVIDERS } = require("../integrations/searchProviders");
 const { calculationFigures } = require("../services/compliance");
+const { providerList: idProviderList, PROVIDERS: ID_PROVIDERS } = require("../integrations/idProviders");
 
 /** Each switched-on department's standard document folders (the firm's own list, or the default). */
 async function folderTemplates(firmId, departments) {
@@ -44,7 +45,7 @@ router.use(requireAuth);
 router.get(
   "/",
   asyncHandler(async (req, res) => {
-    const result = await query(`SELECT name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider FROM firms WHERE id = $1`, [req.user.firmId]);
+    const result = await query(`SELECT name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider, require_cdd, cdd_recheck_months_high, cdd_recheck_months_standard, id_provider FROM firms WHERE id = $1`, [req.user.firmId]);
     if (!result.rows.length) return res.status(404).json({ error: "Firm not found." });
     const departments = await firmDepartments(req.user.firmId);
     res.json({
@@ -52,6 +53,7 @@ router.get(
       departments,
       folderTemplates: await folderTemplates(req.user.firmId, departments),
       searchProviders: providerList(),
+      idProviders: idProviderList(),
       // Legal figures the screens calculate with (VAT rate, SDLT rates) — see Precedents & legal figures.
       figures: await calculationFigures(req.user.firmId),
       // Every department the system supports, with its matter types and stages.
@@ -66,7 +68,7 @@ router.patch(
   "/",
   requireRole("admin"),
   asyncHandler(async (req, res) => {
-    const { domain, staleDays, requireStageSignoff, dictationEnabled, requireExchangeChecks, departments, folderTemplate, searchProvider } = req.body;
+    const { domain, staleDays, requireStageSignoff, dictationEnabled, requireExchangeChecks, departments, folderTemplate, searchProvider, requireCdd, cddRecheckMonthsHigh, cddRecheckMonthsStandard, idProvider } = req.body;
     if (folderTemplate !== undefined) {
       // { department, folders: [...] } sets that department's standard folders; folders: null goes back to the default.
       const dept = folderTemplate && folderTemplate.department;
@@ -126,17 +128,30 @@ router.patch(
       if (searchProvider !== null && !Object.hasOwn(PROVIDERS, searchProvider)) return res.status(400).json({ error: "Unknown search provider." });
       params.push(searchProvider); setClauses.push(`search_provider = $${params.length}`);
     }
+    if (requireCdd !== undefined) {
+      if (typeof requireCdd !== "boolean") return res.status(400).json({ error: "requireCdd must be true or false." });
+      params.push(requireCdd); setClauses.push(`require_cdd = $${params.length}`);
+    }
+    for (const [value, column] of [[cddRecheckMonthsHigh, "cdd_recheck_months_high"], [cddRecheckMonthsStandard, "cdd_recheck_months_standard"]]) {
+      if (value === undefined) continue;
+      if (!Number.isInteger(value) || value < 1 || value > 60) return res.status(400).json({ error: "Re-check periods must be 1 to 60 months." });
+      params.push(value); setClauses.push(`${column} = $${params.length}`);
+    }
+    if (idProvider !== undefined) {
+      if (idProvider !== null && !Object.hasOwn(ID_PROVIDERS, idProvider)) return res.status(400).json({ error: "Unknown ID provider." });
+      params.push(idProvider); setClauses.push(`id_provider = $${params.length}`);
+    }
     if (!setClauses.length && departments === undefined && folderTemplate === undefined) return res.status(400).json({ error: "No recognised fields to update." });
 
     params.push(req.user.firmId);
     const result = await query(
       setClauses.length
-        ? `UPDATE firms SET ${setClauses.join(", ")} WHERE id = $${params.length} RETURNING name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider`
-        : `SELECT name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider FROM firms WHERE id = $1`,
+        ? `UPDATE firms SET ${setClauses.join(", ")} WHERE id = $${params.length} RETURNING name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider, require_cdd, cdd_recheck_months_high, cdd_recheck_months_standard, id_provider`
+        : `SELECT name, domain, stale_days, require_stage_signoff, dictation_enabled, require_exchange_checks, search_provider, require_cdd, cdd_recheck_months_high, cdd_recheck_months_standard, id_provider FROM firms WHERE id = $1`,
       params
     );
     const current = await firmDepartments(req.user.firmId);
-    res.json({ ...result.rows[0], departments: current, folderTemplates: await folderTemplates(req.user.firmId, current), searchProviders: providerList() });
+    res.json({ ...result.rows[0], departments: current, folderTemplates: await folderTemplates(req.user.firmId, current), searchProviders: providerList(), idProviders: idProviderList() });
   })
 );
 

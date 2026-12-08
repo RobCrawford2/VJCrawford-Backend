@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Pencil, Trash2, X, Download, Lock, Search, Landmark, Calculator, Archive } from "lucide-react";
 import { api } from "./api";
+import { isSupportStaff } from "./session";
 import { notify, confirmAction } from "./notify";
 
 /**
@@ -416,7 +417,7 @@ function CustodyRow({ entry, onChanged, showMatter, onOpenMatter }) {
           {showMatter && entry.matter_reference && <button className="ac-linkbtn small" onClick={() => onOpenMatter(entry.matter_id)}>{entry.matter_reference} — {entry.matter_description}</button>}
           {entry.notes && <div className="ac-muted small">{entry.notes}</div>}
         </div>
-        {!out && !withdrawing && <button className="ac-tablebtn" onClick={() => setWithdrawing(true)}>Release</button>}
+        {!out && !withdrawing && !isSupportStaff() && <button className="ac-tablebtn" onClick={() => setWithdrawing(true)}>Release</button>}
         {out && <span className="ac-pill ac-pill--closed">Released</span>}
       </div>
       {withdrawing && <WithdrawForm entry={entry} onCancel={() => setWithdrawing(false)} onSaved={async () => { setWithdrawing(false); await onChanged(); }} />}

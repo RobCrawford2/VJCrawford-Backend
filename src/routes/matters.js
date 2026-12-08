@@ -24,6 +24,7 @@ const { privateClientDetail } = require("./privateClient");
 const { familyDetail } = require("./family");
 const { practiceDetail } = require("./lists");
 const { searchOrdersFor } = require("./searchOrders");
+const { cddBlockers, uncheckedClients } = require("../services/cdd");
 const { PRECEDENTS } = require("../reports/letters");
 const { vatPercent, precedentWording, precedentReviewWarning } = require("../services/compliance");
 const { addStageTasks, standardTasksFor } = require("../utils/stageTasks");
@@ -84,7 +85,10 @@ async function loadMatterDetail(matterId, user) {
       [matterId]
     ),
     query(
-      `SELECT c.*, vu.name AS id_verified_by_name FROM matter_clients mc JOIN clients c ON c.id = mc.client_id
+      `SELECT c.*, to_char(c.id_review_due, 'YYYY-MM-DD') AS id_review_due, vu.name AS id_verified_by_name,
+              (SELECT k.status FROM cdd_checks k WHERE k.client_id = c.id AND k.status IN ('requested', 'collected')
+               ORDER BY k.created_at DESC LIMIT 1) AS cdd_open_status
+       FROM matter_clients mc JOIN clients c ON c.id = mc.client_id
        LEFT JOIN users vu ON vu.id = c.id_verified_by WHERE mc.matter_id = $1 ORDER BY c.name`,
       [matterId]
     ),
@@ -196,10 +200,20 @@ async function exchangeBlockers(db, firmId, matterId, toStage) {
   return reasons;
 }
 
-function blockedResponse(res, reasons) {
+/** Everything holding a move to `toStage`: client ID checks, then the pre-exchange checks. */
+async function stageBlockers(db, firmId, matterId, toStage) {
+  const { stages } = await matterStages(db, matterId);
+  const reasons = [
+    ...(await cddBlockers(db, firmId, matterId, toStage, stages.length)),
+    ...(await exchangeBlockers(db, firmId, matterId, toStage)),
+  ];
+  return { reasons, stageName: stages[toStage] };
+}
+
+function blockedResponse(res, blocked) {
   return res.status(400).json({
-    error: `This matter can't move to Exchange yet:\n• ${reasons.join("\n• ")}`,
-    exchangeBlockers: reasons,
+    error: `This matter can't move to ${blocked.stageName} yet:\n• ${blocked.reasons.join("\n• ")}`,
+    exchangeBlockers: blocked.reasons,
   });
 }
 
@@ -219,6 +233,19 @@ const SIGNOFF_CLAUSE = (userParam) => `(
   m.fee_earner_id = $${userParam + 1}
   OR ($${userParam}::text = 'supervisor' AND (m.supervisor_id = $${userParam + 1} OR fe.supervisor_id = $${userParam + 1}))
 )`;
+
+/** Who can change a matter's fee earner or supervisor: an admin, or a supervisor responsible for the matter. */
+async function canReassign(user, matterId) {
+  if (user.role === "admin") return true;
+  return user.role === "supervisor" && (await canSignOff(user, matterId));
+}
+
+/** Sends 403 unless the user is the matter's fee earner or a supervisor responsible for it. */
+async function assertCanSignOff(req, res, matterId, what) {
+  if (await canSignOff(req.user, matterId)) return true;
+  res.status(403).json({ error: `Only the matter's fee earner or their supervisor can ${what}.` });
+  return false;
+}
 
 async function canSignOff(user, matterId) {
   const result = await query(
@@ -653,6 +680,7 @@ router.get(
       ...detail,
       pendingStageRequest: pending.rows[0] || null,
       canSignOffStages: canSign,
+      canReassign: await canReassign(req.user, req.params.id),
       stageMovesNeedSignoff: requireSignoff && !canSign,
     });
   })
@@ -800,6 +828,11 @@ router.post(
     if (!(await canSignOff(req.user, req.params.id))) {
       return res.status(403).json({ error: "Only the matter's fee earner or their supervisor can verify bank details." });
     }
+    // Money is only paid out to clients whose ID has been checked.
+    const unchecked = await uncheckedClients({ query }, req.user.firmId, req.params.id);
+    if (unchecked.length) {
+      return res.status(400).json({ error: `Bank details can't be verified for payment until the ID check is signed off for: ${unchecked.join(", ")}.` });
+    }
     const method = String(req.body.method || "");
     const note = String(req.body.note || "").trim() || null;
     if (!VERIFY_METHODS.includes(method)) return res.status(400).json({ error: "Choose how the details were verified." });
@@ -819,6 +852,35 @@ router.post(
 );
 
 // -----------------------------------------------------------------------
+// Pre-exchange review: confirmed by the fee earner or their supervisor, in
+// their own name (it unlocks exchange, so it can't be typed in for someone).
+// -----------------------------------------------------------------------
+router.post(
+  "/:id/pre-exchange-review/confirm",
+  asyncHandler(async (req, res) => {
+    if (!(await assertMatterVisible(req, res, req.params.id))) return;
+    if (!(await assertCanSignOff(req, res, req.params.id, "confirm the pre-exchange review"))) return;
+    const r = await query(
+      `UPDATE matters SET pre_exchange_confirmed_by = $2, pre_exchange_confirmed_date = $3 WHERE id = $1 RETURNING pre_exchange_confirmed_by, pre_exchange_confirmed_date`,
+      [req.params.id, req.user.name, ukToday()]
+    );
+    await logActivity({ query }, req.params.id, req.user.id, "note", `Pre-exchange review confirmed by ${req.user.name}`);
+    res.json(r.rows[0]);
+  })
+);
+
+router.post(
+  "/:id/pre-exchange-review/reset",
+  asyncHandler(async (req, res) => {
+    if (!(await assertMatterVisible(req, res, req.params.id))) return;
+    if (!(await assertCanSignOff(req, res, req.params.id, "reset the pre-exchange review"))) return;
+    await query(`UPDATE matters SET pre_exchange_confirmed_by = NULL, pre_exchange_confirmed_date = NULL WHERE id = $1`, [req.params.id]);
+    await logActivity({ query }, req.params.id, req.user.id, "note", "Pre-exchange review reset — re-confirmation required");
+    res.status(204).send();
+  })
+);
+
+// -----------------------------------------------------------------------
 // PATCH /matters/:id — update core fields (address, parties, dates, notes, team, stage)
 // -----------------------------------------------------------------------
 const PATCHABLE_FIELDS = {
@@ -830,8 +892,6 @@ const PATCHABLE_FIELDS = {
   actualExchange: "actual_exchange", actualCompletion: "actual_completion",
   mortgageOfferExpiry: "mortgage_offer_expiry", notes: "notes",
   preExchangeChecklist: "pre_exchange_checklist",
-  preExchangeConfirmedBy: "pre_exchange_confirmed_by",
-  preExchangeConfirmedDate: "pre_exchange_confirmed_date",
   clientAddress: "client_address", clientEmail: "client_email", clientPhone: "client_phone",
   clientSalutation: "client_salutation",
   tenure: "tenure", titleNumber: "title_number", registeredProprietor: "registered_proprietor",
@@ -877,6 +937,13 @@ router.patch(
       return res.status(400).json({ error: "The estimate must be £0 or more." });
     }
     if (req.body.feeEarnerId !== undefined || req.body.supervisorId !== undefined) {
+      // Changing who is responsible for a file is for an admin or the supervisor, not the file's own team.
+      const team = (await query(`SELECT fee_earner_id, supervisor_id FROM matters WHERE id = $1`, [req.params.id])).rows[0];
+      const changing = (req.body.feeEarnerId !== undefined && (req.body.feeEarnerId || null) !== team.fee_earner_id)
+        || (req.body.supervisorId !== undefined && (req.body.supervisorId || null) !== team.supervisor_id);
+      if (changing && !(await canReassign(req.user, req.params.id))) {
+        return res.status(403).json({ error: "Only an admin or the matter's supervisor can change its fee earner or supervisor." });
+      }
       const { department } = await matterStages({ query }, req.params.id);
       for (const [key, label] of [["feeEarnerId", "fee earner"], ["supervisorId", "supervisor"]]) {
         if (req.body[key] === undefined) continue;
@@ -940,8 +1007,8 @@ router.post(
     const { stages } = await matterStages({ query }, req.params.id);
     if (typeof stageIndex !== "number" || stageIndex < 0 || stageIndex >= stages.length) return badStage(res, stages);
 
-    const blockers = await exchangeBlockers({ query }, req.user.firmId, req.params.id, stageIndex);
-    if (blockers.length) return blockedResponse(res, blockers);
+    const blockers = await stageBlockers({ query }, req.user.firmId, req.params.id, stageIndex);
+    if (blockers.reasons.length) return blockedResponse(res, blockers);
 
     if ((await firmRequiresSignoff(req.user.firmId)) && !(await canSignOff(req.user, req.params.id))) {
       return res.status(403).json({
@@ -992,8 +1059,8 @@ router.post(
         await client_.query("ROLLBACK");
         return res.status(400).json({ error: "The matter is already at that stage." });
       }
-      const blockers = await exchangeBlockers(client_, req.user.firmId, req.params.id, stageIndex);
-      if (blockers.length) {
+      const blockers = await stageBlockers(client_, req.user.firmId, req.params.id, stageIndex);
+      if (blockers.reasons.length) {
         await client_.query("ROLLBACK");
         return blockedResponse(res, blockers);
       }
@@ -1057,8 +1124,8 @@ router.post(
       );
       const stageName = (await matterStages(client_, req.params.id)).stages[request.to_stage];
       if (approve) {
-        const blockers = await exchangeBlockers(client_, req.user.firmId, req.params.id, request.to_stage);
-        if (blockers.length) {
+        const blockers = await stageBlockers(client_, req.user.firmId, req.params.id, request.to_stage);
+        if (blockers.reasons.length) {
           await client_.query("ROLLBACK");
           return blockedResponse(res, blockers);
         }
@@ -1682,6 +1749,8 @@ router.post(
     if (!(await assertMatterVisible(req, res, req.params.id))) return;
     const { direction, description, party, dateGiven } = req.body;
     if (!direction || typeof description !== "string" || !description.trim()) return res.status(400).json({ error: "direction and description are required." });
+    // Undertakings given bind the firm: only the fee earner or their supervisor gives them.
+    if (direction === "given" && !(await assertCanSignOff(req, res, req.params.id, "give an undertaking"))) return;
 
     const client_ = await pool.connect();
     try {
@@ -1707,6 +1776,7 @@ router.patch(
   "/:id/undertakings/:undertakingId/discharge",
   asyncHandler(async (req, res) => {
     if (!(await assertMatterVisible(req, res, req.params.id))) return;
+    if (!(await assertCanSignOff(req, res, req.params.id, "mark an undertaking as discharged"))) return;
     const { dateDischarged } = req.body;
 
     const result = await query(
@@ -1927,11 +1997,18 @@ router.delete(
 // -----------------------------------------------------------------------
 
 /** Deletes one row belonging to the matter and logs it. `describe` builds the log text from the row. */
-function deleteRoute(path, table, idParam, label, describe, before) {
+function deleteRoute(path, table, idParam, label, describe, before, guard) {
   router.delete(
     path,
     asyncHandler(async (req, res) => {
       if (!(await assertMatterVisible(req, res, req.params.id))) return;
+      if (guard) {
+        const row = (await query(`SELECT * FROM ${table} WHERE id = $1 AND matter_id = $2`, [req.params[idParam], req.params.id])).rows[0];
+        if (row) {
+          const problem = await guard(req, row);
+          if (problem) return res.status(403).json({ error: problem });
+        }
+      }
       const client_ = await pool.connect();
       try {
         await client_.query("BEGIN");
@@ -2077,24 +2154,37 @@ router.patch(
   })
 );
 
-deleteRoute("/:id/deadlines/:deadlineId", "deadlines", "deadlineId", "Deadline", (d) => `diary entry "${d.title}"`);
+/** Guards for corrections. Undertakings are the fee earner's / supervisor's; documents and diary entries
+ *  can be removed by whoever added them, the fee earner, their supervisor or an admin. */
+const undertakingGuard = async (req, row) =>
+  (await canSignOff(req.user, row.matter_id)) ? null : "Only the matter's fee earner or their supervisor can change or delete an undertaking.";
+const addedByOrResponsible = (what) => async (req, row) =>
+  row.created_by === req.user.id || req.user.role === "admin" || (await canSignOff(req.user, row.matter_id))
+    ? null
+    : `Only whoever added this ${what}, the matter's fee earner, their supervisor or an admin can delete it.`;
+
+deleteRoute("/:id/deadlines/:deadlineId", "deadlines", "deadlineId", "Deadline", (d) => `diary entry "${d.title}"`, null, addedByOrResponsible("diary entry"));
 deleteRoute("/:id/parties/:partyId", "matter_parties", "partyId", "Party", (p) => `${p.role.toLowerCase()} "${p.name}"`);
-deleteRoute("/:id/documents/:documentId", "documents", "documentId", "Document", (d) => `document "${d.name}"${d.file_name ? " and its file" : ""}`);
+deleteRoute("/:id/documents/:documentId", "documents", "documentId", "Document", (d) => `document "${d.name}"${d.file_name ? " and its file" : ""}`, null, addedByOrResponsible("document"));
 deleteRoute("/:id/emails/:emailId", "emails", "emailId", "Email", (e) => `email log "${e.subject}"`,
   (db, e) => db.query(`UPDATE enquiries SET source_email_id = NULL WHERE source_email_id = $1`, [e.id]));
 deleteRoute("/:id/enquiries/:enquiryId", "enquiries", "enquiryId", "Enquiry", (q) => `enquiry ${q.number}: "${q.question}"`);
 deleteRoute("/:id/searches/:searchId", "searches", "searchId", "Search", (x) => `search "${x.type}"`);
-deleteRoute("/:id/undertakings/:undertakingId", "undertakings", "undertakingId", "Undertaking", (u) => `undertaking "${u.description}"`);
+deleteRoute("/:id/undertakings/:undertakingId", "undertakings", "undertakingId", "Undertaking", (u) => `undertaking "${u.description}"`, null, undertakingGuard);
 deleteRoute("/:id/tasks/:taskId", "tasks", "taskId", "Task", (t) => `task "${t.description}"`);
 
 /** Generic field edit for one row on the matter; `fields` maps body keys to columns (+ optional validator). */
-function editRoute(path, table, idParam, label, fields, describe) {
+function editRoute(path, table, idParam, label, fields, describe, guard) {
   router.patch(
     path,
     asyncHandler(async (req, res) => {
       if (!(await assertMatterVisible(req, res, req.params.id))) return;
       const row = (await query(`SELECT * FROM ${table} WHERE id = $1 AND matter_id = $2`, [req.params[idParam], req.params.id])).rows[0];
       if (!row) return res.status(404).json({ error: `${label} not found.` });
+      if (guard) {
+        const problem = await guard(req, row);
+        if (problem) return res.status(403).json({ error: problem });
+      }
       const setClauses = [];
       const params = [];
       for (const [key, { column, required, oneOf }] of Object.entries(fields)) {
@@ -2127,7 +2217,7 @@ editRoute("/:id/enquiries/:enquiryId", "enquiries", "enquiryId", "Enquiry", {
 editRoute("/:id/undertakings/:undertakingId", "undertakings", "undertakingId", "Undertaking", {
   direction: { column: "direction", required: true, oneOf: ["given", "received"] },
   description: { column: "description", required: true }, party: { column: "party" }, dateGiven: { column: "date_given" },
-}, (u) => `undertaking "${u.description}"`);
+}, (u) => `undertaking "${u.description}"`, undertakingGuard);
 editRoute("/:id/emails/:emailId", "emails", "emailId", "Email", {
   subject: { column: "subject", required: true }, body: { column: "body" },
 }, (e) => `email log "${e.subject}"`);

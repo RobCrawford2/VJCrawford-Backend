@@ -4,6 +4,7 @@ import { api } from "./api";
 import { adaptClient } from "./adapters";
 import { notify, confirmAction } from "./notify";
 import { partyRoles } from "./areas";
+import { CddStatus, IdCheckModal } from "./IdChecks";
 
 /**
  * Client register, client records (ID / AML checks) and conflict checks.
@@ -13,8 +14,6 @@ import { partyRoles } from "./areas";
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
 
-export const ID_METHODS = ["Passport", "Driving licence", "Electronic ID check", "Certified copies", "In person — other ID", "Company search (Companies House)"];
-const RISK_LABELS = { low: "Low risk", medium: "Medium risk", high: "High risk" };
 
 /* ---------------------------------------------------------------------- */
 /* Conflict check                                                          */
@@ -143,57 +142,6 @@ export function ClientSearch({ onPick, placeholder = "Search existing clients by
 }
 
 /* ---------------------------------------------------------------------- */
-/* ID / AML check                                                          */
-/* ---------------------------------------------------------------------- */
-
-export function IdCheckForm({ client, onClose, onSaved }) {
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
-  const [f, setF] = useState({ verifiedOn: client.idVerifiedOn || today, method: client.idMethod || ID_METHODS[0], riskLevel: client.riskLevel || "low" });
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function save(e) {
-    e.preventDefault();
-    setBusy(true); setError("");
-    try { await api.recordIdCheck(client.id, f); await onSaved(); onClose(); notify(`ID check recorded for ${client.name}.`, "success"); }
-    catch (err) { setError(err.message || "Couldn't save."); }
-    finally { setBusy(false); }
-  }
-  return (
-    <div className="ac-overlay center" onClick={onClose}>
-      <form className="ac-modal" onClick={(e) => e.stopPropagation()} onSubmit={save} style={{ width: 440 }}>
-        <h3 style={{ marginTop: 0 }}><ShieldCheck size={14} /> ID &amp; AML check — {client.name}</h3>
-        <div className="ac-row2">
-          <div className="ac-field"><label>Date checked</label><input type="date" value={f.verifiedOn} onChange={(e) => setF({ ...f, verifiedOn: e.target.value })} /></div>
-          <div className="ac-field">
-            <label>Risk level</label>
-            <select value={f.riskLevel} onChange={(e) => setF({ ...f, riskLevel: e.target.value })}>
-              {Object.entries(RISK_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-          </div>
-        </div>
-        <div className="ac-field">
-          <label>How was ID checked?</label>
-          <select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>
-            {ID_METHODS.map((m) => <option key={m}>{m}</option>)}
-          </select>
-        </div>
-        {error && <p style={{ color: "var(--danger)", fontSize: 12.5 }}>{error}</p>}
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <button type="button" className="ac-tablebtn" onClick={onClose}>Cancel</button>
-          <button type="submit" className="ac-tablebtn primary" disabled={busy}>Save check</button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-function IdStatus({ client }) {
-  return client.idVerifiedOn
-    ? <span className="ac-idstatus ok"><ShieldCheck size={12} /> ID checked {fmtDate(client.idVerifiedOn)}{client.riskLevel ? ` · ${RISK_LABELS[client.riskLevel]}` : ""}</span>
-    : <span className="ac-idstatus no"><AlertTriangle size={12} /> ID not checked</span>;
-}
-
-/* ---------------------------------------------------------------------- */
 /* On the matter                                                           */
 /* ---------------------------------------------------------------------- */
 
@@ -227,10 +175,10 @@ export function MatterClientsCard({ matter, users, onChanged, onOpenClient }) {
         <div key={c.id} className="ac-client-row">
           <div style={{ minWidth: 0 }}>
             <button type="button" className="ac-linkbtn" onClick={() => onOpenClient(c.id)}>{c.name} <ChevronRight size={12} style={{ verticalAlign: -2 }} /></button>
-            <div><IdStatus client={c} /></div>
+            <div><CddStatus client={c} /></div>
           </div>
           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-            <button type="button" className="ac-tablebtn" onClick={() => setIdFor(c)}><ShieldCheck size={12} /> {c.idVerifiedOn ? "Update ID check" : "Record ID check"}</button>
+            <button type="button" className="ac-tablebtn" onClick={() => setIdFor(c)}><ShieldCheck size={12} /> ID check</button>
             {matter.clients.length > 1 && <button type="button" className="ac-iconbtn" onClick={() => remove(c)} aria-label={`Remove ${c.name}`}><Trash2 size={13} /></button>}
           </div>
         </div>
@@ -258,7 +206,7 @@ export function MatterClientsCard({ matter, users, onChanged, onOpenClient }) {
           <button type="button" className="ac-tablebtn" style={{ marginTop: 6 }} onClick={() => setLastCheck(null)}>Dismiss</button>
         </div>
       )}
-      {idFor && <IdCheckForm client={idFor} onClose={() => setIdFor(null)} onSaved={onChanged} />}
+      {idFor && <IdCheckModal client={idFor} matterId={matter.id} onClose={() => setIdFor(null)} onChanged={onChanged} />}
     </div>
   );
 }
@@ -340,10 +288,10 @@ function ClientDetail({ clientId, onBack, onOpenMatter, onChanged }) {
     <div>
       <button type="button" className="ac-hidelist" onClick={onBack}>← All clients</button>
       <h2 style={{ margin: "0 0 4px" }}>{client.name}</h2>
-      <div style={{ marginBottom: 12 }}><IdStatus client={client} />{client.idMethod && <span style={{ fontSize: 12, color: "var(--slate)" }}> · {client.idMethod}{client.idVerifiedByName ? ` · by ${client.idVerifiedByName}` : ""}</span>}</div>
+      <div style={{ marginBottom: 12 }}><CddStatus client={client} />{client.idMethod && <span style={{ fontSize: 12, color: "var(--slate)" }}> · {client.idMethod}{client.idVerifiedByName ? ` · by ${client.idVerifiedByName}` : ""}</span>}</div>
       <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
         <button type="button" className="ac-tablebtn" onClick={() => { setF({ name: client.name, email: client.email, phone: client.phone, salutation: client.salutation, dateOfBirth: client.dateOfBirth, companyNumber: client.companyNumber, address: client.address, notes: client.notes }); setEditing(true); }}>Edit details</button>
-        <button type="button" className="ac-tablebtn primary" onClick={() => setIdCheck(true)}><ShieldCheck size={12} /> {client.idVerifiedOn ? "Update ID check" : "Record ID check"}</button>
+        <button type="button" className="ac-tablebtn primary" onClick={() => setIdCheck(true)}><ShieldCheck size={12} /> ID check</button>
       </div>
       {editing ? (
         <form onSubmit={save} className="ac-card">
@@ -373,7 +321,7 @@ function ClientDetail({ clientId, onBack, onOpenMatter, onChanged }) {
           <MatterLine key={i} m={m.hidden ? m : { ...m, departmentName: m.departmentName }} onOpenMatter={onOpenMatter} />
         ))}
       </div>
-      {idCheck && <IdCheckForm client={client} onClose={() => setIdCheck(false)} onSaved={reloadAll} />}
+      {idCheck && <IdCheckModal client={client} onClose={() => setIdCheck(false)} onChanged={reloadAll} />}
     </div>
   );
 }
@@ -431,7 +379,7 @@ export function ClientsPanel({ onClose, onOpenMatter, onChanged, initialClientId
                   <strong>{c.name}</strong>
                   <div className="meta">{[c.email, c.phone, `${c.matterCount} matter${c.matterCount === 1 ? "" : "s"}`].filter(Boolean).join(" · ")}</div>
                 </div>
-                <IdStatus client={c} />
+                <CddStatus client={c} />
               </button>
             ))}
           </>
