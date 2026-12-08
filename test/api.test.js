@@ -13,6 +13,13 @@ const { runMigrations } = require("../scripts/migrate");
 const { runSeed } = require("../scripts/seed");
 
 const PASSWORD = "password123";
+
+/** Loads the demo firm. Most tests move files along without ID checks, so the ID hold is
+ *  switched off; the due diligence test switches it back on. */
+async function seedForTests(db, opts) {
+  await runSeed(db, opts);
+  await db.query(`UPDATE firms SET require_cdd = false`);
+}
 const email = (name) => `${name}@vjcrawfordlaw.co.uk`;
 
 async function login(name, password = PASSWORD) {
@@ -27,7 +34,7 @@ async function tokenFor(name) {
 
 before(async () => {
   await runMigrations(pool);
-  await runSeed(pool);
+  await seedForTests(pool);
 });
 
 after(() => pool.end());
@@ -118,11 +125,11 @@ test("demo data can be re-seeded after staff have added documents and tasks", as
   assert.equal((await request(app).post(`/matters/${matterId}/tasks`).set(auth)
     .send({ description: "Test task" })).status, 201);
 
-  await runSeed(pool, { password: "a-custom-demo-pass" });
+  await seedForTests(pool, { password: "a-custom-demo-pass" });
   assert.equal((await login("david", "a-custom-demo-pass")).status, 200);
   assert.equal((await login("david", PASSWORD)).status, 401);
 
-  await runSeed(pool); // back to the default password for the tests below
+  await seedForTests(pool); // back to the default password for the tests below
 });
 
 test("sslmode=require is rewritten to verify-full (silences pg warning)", () => {
@@ -257,7 +264,7 @@ test("files can be attached to documents and downloaded again", async () => {
     .attach("file", pdf, "x.pdf")).status, 404);
 
   // Re-seeding still works with files attached.
-  await runSeed(pool);
+  await seedForTests(pool);
 });
 
 test("import: values in everyday spreadsheet formats are understood", () => {
@@ -493,7 +500,7 @@ test("staff management: admins add, edit, reset and deactivate staff, and it's a
   assert.match(audit.find((a) => a.action === "updated").details, /role changed from Fee earner to Supervisor/);
   assert.ok(audit.every((a) => a.actor_name === "David Okonkwo"));
 
-  await runSeed(pool); // re-seeding still works with audit entries present
+  await seedForTests(pool); // re-seeding still works with audit entries present
 });
 
 test("linked matters come back with enough detail to show and open them", async () => {
@@ -2024,4 +2031,91 @@ test("responsibilities: support staff prepare, fee earners and supervisors sign 
   const check = { verifiedOn: "2026-12-01", method: "Passport", riskLevel: "low" };
   assert.equal((await request(app).post(`/clients/${clientId}/id-check`).set(lucy).send(check)).status, 403);
   assert.equal((await request(app).post(`/clients/${clientId}/id-check`).set(marcus).send(check)).status, 200);
+});
+
+test("client due diligence: e-ID or manual check, fee earner sign-off with risk level, re-check dates, files held until done", async () => {
+  const marcus = { Authorization: `Bearer ${await tokenFor("marcus")}` };
+  const lucy = { Authorization: `Bearer ${await tokenFor("lucy")}` }; // Marcus's secretary
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const marcusId = (await request(app).get("/auth/me").set(marcus)).body.id;
+  await pool.query(`UPDATE firms SET require_cdd = true`);
+  try {
+    const m = (await request(app).post("/matters").set(marcus).send({ address: "5 Check Lane", client: "Casey Client", type: "Purchase", feeEarnerId: marcusId })).body;
+    const casey = (await request(app).get(`/matters/${m.id}`).set(marcus)).body.clients[0];
+    assert.equal((await request(app).post(`/matters/${m.id}/stage`).set(marcus).send({ stageIndex: 1 })).status, 200);
+    let moved = await request(app).post(`/matters/${m.id}/stage`).set(marcus).send({ stageIndex: 2 });
+    assert.equal(moved.status, 400);
+    assert.match(moved.body.error, /Casey Client's ID check hasn't been signed off/);
+
+    // Electronic ID: needs a connected provider and a way to reach the client.
+    const req = (who) => request(app).post(`/clients/${casey.id}/cdd/request`).set(who).send({ matterId: m.id });
+    assert.equal((await req(lucy)).status, 400); // no provider chosen
+    await request(app).patch("/settings").set(david).send({ idProvider: "thirdfort" });
+    assert.equal((await req(lucy)).status, 503);
+    assert.equal((await request(app).patch("/settings").set(lucy).send({ idProvider: "demo" })).status, 403);
+    await request(app).patch("/settings").set(david).send({ idProvider: "demo" });
+    assert.match((await req(lucy)).body.error, /email or mobile/);
+    await request(app).patch(`/clients/${casey.id}`).set(lucy).send({ email: "casey@example.com" });
+    const sent = await req(lucy);
+    assert.equal(sent.status, 201);
+    assert.match(sent.body.provider_ref, /^DEMO-ID-/);
+    assert.equal((await req(lucy)).status, 409); // one check at a time
+    let cdd = (await request(app).get(`/clients/${casey.id}/cdd`).set(lucy)).body;
+    assert.deepEqual([cdd.state, cdd.canSignOff], ["requested", false]);
+
+    // The result comes back: report filed on the file, waiting for the fee earner.
+    assert.equal((await request(app).post(`/clients/${casey.id}/cdd/${sent.body.id}/simulate`).set(lucy)).body.status, "collected");
+    const detail = (await request(app).get(`/matters/${m.id}`).set(marcus)).body;
+    const report = detail.documents.find((d) => d.category === "ID / AML");
+    assert.ok(report && report.name === "ID report — Casey Client");
+    assert.equal(detail.folders.find((f) => f.id === report.folder_id).name, "Client care & ID");
+    assert.equal(detail.clients[0].cdd_open_status, "collected");
+
+    // Sign-off: the fee earner, with a risk level — not the secretary.
+    const signOff = (who, body) => request(app).post(`/clients/${casey.id}/cdd/${sent.body.id}/sign-off`).set(who).send(body);
+    assert.equal((await signOff(lucy, { riskLevel: "low" })).status, 403);
+    assert.equal((await signOff(marcus, {})).status, 400);
+    assert.equal((await signOff(marcus, { riskLevel: "low" })).status, 200);
+    cdd = (await request(app).get(`/clients/${casey.id}/cdd`).set(marcus)).body;
+    assert.equal(cdd.state, "current");
+    const in36 = new Date(); in36.setMonth(in36.getMonth() + 36);
+    assert.equal(cdd.current.review_due.slice(0, 7), in36.toISOString().slice(0, 7));
+    assert.equal((await request(app).post(`/matters/${m.id}/stage`).set(marcus).send({ stageIndex: 2 })).status, 200);
+
+    // A joint client checked by hand: screening required, and reasons for a PEP / high risk.
+    const jo = (await request(app).post(`/matters/${m.id}/clients`).set(marcus).send({ newClient: { name: "Jo Joint" } })).body;
+    const joId = (await request(app).get(`/matters/${m.id}`).set(marcus)).body.clients.find((c) => c.name === "Jo Joint").id;
+    assert.ok(jo);
+    const manual = { matterId: m.id, method: "Passport", verifiedOn: "2026-12-01", identityVerified: true, addressVerified: true, screening: "not_done" };
+    const rec = await request(app).post(`/clients/${joId}/cdd/record`).set(lucy).send(manual);
+    assert.equal(rec.status, 201);
+    assert.match((await request(app).post(`/clients/${joId}/cdd/${rec.body.id}/sign-off`).set(marcus).send({ riskLevel: "low" })).body.error, /screening/);
+    const rec2 = await request(app).post(`/clients/${joId}/cdd/record`).set(lucy).send({ ...manual, screening: "clear", pep: true, sourceOfFunds: "Inheritance" });
+    assert.equal(rec2.body.id, rec.body.id, "updates the open check rather than starting another");
+    assert.match((await request(app).post(`/clients/${joId}/cdd/${rec.body.id}/sign-off`).set(marcus).send({ riskLevel: "high" })).body.error, /Explain the risk assessment/);
+    assert.equal((await request(app).post(`/clients/${joId}/cdd/${rec.body.id}/sign-off`).set(marcus).send({ riskLevel: "high", riskNotes: "PEP: enhanced checks on source of wealth done" })).status, 200);
+    const joCdd = (await request(app).get(`/clients/${joId}/cdd`).set(marcus)).body;
+    const in12 = new Date(); in12.setMonth(in12.getMonth() + 12);
+    assert.equal(joCdd.current.review_due.slice(0, 7), in12.toISOString().slice(0, 7));
+
+    // Out of date: the file is held again, and no payments out.
+    await pool.query(`UPDATE clients SET id_review_due = '2026-01-01' WHERE id = $1`, [casey.id]);
+    moved = await request(app).post(`/matters/${m.id}/stage`).set(marcus).send({ stageIndex: 3 });
+    assert.match(moved.body.error, /Casey Client's ID check is out of date/);
+    const bank = (await request(app).post(`/matters/${m.id}/bank-details`).set(marcus).send({ accountName: "C Client", sortCode: "112233", accountNumber: "12345678" })).body;
+    const verify = await request(app).post(`/matters/${m.id}/bank-details/${bank.id}/verify`).set(marcus).send({ method: "Phone call to known number" });
+    assert.equal(verify.status, 400);
+    assert.match(verify.body.error, /Casey Client/);
+    // Closing the file is never held.
+    const closed = require("../src/config/areas").stagesFor("conveyancing", "Purchase").length - 1;
+    const closing = await request(app).post(`/matters/${m.id}/stage`).set(marcus).send({ stageIndex: closed });
+    assert.ok(!(closing.body.exchangeBlockers || []).some((r) => /ID check/.test(r)), JSON.stringify(closing.body));
+
+    // Notifications: the demo doesn't send them; Thirdfort waits for its connection.
+    assert.equal((await request(app).post("/integrations/id/demo/webhook").send({})).status, 404);
+    assert.equal((await request(app).post("/integrations/id/thirdfort/webhook").send({})).status, 503);
+    assert.equal((await request(app).post("/integrations/id/nobody/webhook").send({})).status, 404);
+  } finally {
+    await pool.query(`UPDATE firms SET require_cdd = false, id_provider = NULL`);
+  }
 });

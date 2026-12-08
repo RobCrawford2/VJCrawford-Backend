@@ -75,6 +75,7 @@ app.use("/matters", require("./routes/family").router);
 app.use("/matters", require("./routes/lists").router);
 app.use("/matters", require("./routes/searchOrders").matterRouter);
 app.use("/search-orders", require("./routes/searchOrders").firmRouter);
+app.use("/integrations/id", require("./routes/clients").idWebhookRouter);
 app.use("/integrations", require("./routes/searchOrders").webhookRouter);
 app.use("/safe-custody", require("./routes/privateClient").custodyRouter);
 app.use("/time", require("./routes/billing").timeRouter);

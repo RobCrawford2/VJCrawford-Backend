@@ -27,6 +27,7 @@ import { familyAttention } from "./familyCalc";
 import { InsightCards, ListTab, listIcon } from "./Practice";
 import { taskAction } from "./taskActions";
 import { SearchOrdering, SearchProviderSetting } from "./SearchOrders";
+import { IdCheckSettings, cddAttention } from "./IdChecks";
 import { TimeTab, TimesheetPanel, TimerChip, RecordTimerModal, FUNDING_LABELS } from "./Billing";
 import { api, setAuthToken, getStoredToken, setUnauthorizedHandler } from "./api";
 import { adaptMatter, adaptTaskRow, userName, toApiNewMatter, toApiMatterPatch } from "./adapters";
@@ -362,8 +363,7 @@ function needsAttention(matter, staleDays = 14) {
     else if (b.percentOfEstimate !== null && b.percentOfEstimate >= 100) reasons.push(`Costs estimate exceeded: ${formatMoney(b.costsToDate)} against ${formatMoney(b.estimate)} — update the client`);
     else if (b.percentOfEstimate !== null && b.percentOfEstimate >= 75 && b.funding === "hourly") reasons.push(`Costs have reached ${b.percentOfEstimate}% of the estimate — consider updating the client`);
   }
-  const noId = (matter.clients || []).filter((c) => !c.idVerifiedOn);
-  if (open && noId.length && matter.currentStageIndex >= 2) reasons.push(`Client ID not checked: ${noId.map((c) => c.name).join(", ")}`);
+  if (open && matter.department !== "crime") reasons.push(...(matter.clients || []).map(cddAttention).filter(Boolean));
   if (isConveyancing(matter)) reasons.push(...conveyancingAttention(matter, today));
   if (matter.department === "family" && open) reasons.push(...familyAttention(matter, todayISO()));
   if (open && matter.serverAttention) reasons.push(...matter.serverAttention);
@@ -613,6 +613,11 @@ export default function App() {
           requireExchangeChecks: s.require_exchange_checks ?? true,
           searchProvider: s.search_provider || null,
           searchProviders: s.searchProviders || [],
+          requireCdd: s.require_cdd ?? true,
+          cddRecheckMonthsHigh: s.cdd_recheck_months_high ?? 12,
+          cddRecheckMonthsStandard: s.cdd_recheck_months_standard ?? 36,
+          idProvider: s.id_provider || null,
+          idProviders: s.idProviders || [],
           currentUser: authUser.name,
         }));
       })
@@ -4402,6 +4407,8 @@ function SettingsPanel({ isAdmin, settings, matters, onClose, onSave, onSaveDepa
           </p>
           <button className="ac-addbtn" onClick={onOpenPrecedents}><BookOpen size={13} /> Open precedents &amp; legal figures</button>
         </div>
+
+        <IdCheckSettings isAdmin={isAdmin} settings={settings} onSaved={(patch) => onSave(patch)} />
 
         <DepartmentsSetting isAdmin={isAdmin} departments={settings.departments || ["conveyancing"]} onSave={onSaveDepartments} />
 

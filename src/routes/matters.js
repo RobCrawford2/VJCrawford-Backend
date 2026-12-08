@@ -24,6 +24,7 @@ const { privateClientDetail } = require("./privateClient");
 const { familyDetail } = require("./family");
 const { practiceDetail } = require("./lists");
 const { searchOrdersFor } = require("./searchOrders");
+const { cddBlockers, uncheckedClients } = require("../services/cdd");
 const { PRECEDENTS } = require("../reports/letters");
 const { vatPercent, precedentWording, precedentReviewWarning } = require("../services/compliance");
 const { addStageTasks, standardTasksFor } = require("../utils/stageTasks");
@@ -84,7 +85,10 @@ async function loadMatterDetail(matterId, user) {
       [matterId]
     ),
     query(
-      `SELECT c.*, vu.name AS id_verified_by_name FROM matter_clients mc JOIN clients c ON c.id = mc.client_id
+      `SELECT c.*, to_char(c.id_review_due, 'YYYY-MM-DD') AS id_review_due, vu.name AS id_verified_by_name,
+              (SELECT k.status FROM cdd_checks k WHERE k.client_id = c.id AND k.status IN ('requested', 'collected')
+               ORDER BY k.created_at DESC LIMIT 1) AS cdd_open_status
+       FROM matter_clients mc JOIN clients c ON c.id = mc.client_id
        LEFT JOIN users vu ON vu.id = c.id_verified_by WHERE mc.matter_id = $1 ORDER BY c.name`,
       [matterId]
     ),
@@ -196,10 +200,20 @@ async function exchangeBlockers(db, firmId, matterId, toStage) {
   return reasons;
 }
 
-function blockedResponse(res, reasons) {
+/** Everything holding a move to `toStage`: client ID checks, then the pre-exchange checks. */
+async function stageBlockers(db, firmId, matterId, toStage) {
+  const { stages } = await matterStages(db, matterId);
+  const reasons = [
+    ...(await cddBlockers(db, firmId, matterId, toStage, stages.length)),
+    ...(await exchangeBlockers(db, firmId, matterId, toStage)),
+  ];
+  return { reasons, stageName: stages[toStage] };
+}
+
+function blockedResponse(res, blocked) {
   return res.status(400).json({
-    error: `This matter can't move to Exchange yet:\n• ${reasons.join("\n• ")}`,
-    exchangeBlockers: reasons,
+    error: `This matter can't move to ${blocked.stageName} yet:\n• ${blocked.reasons.join("\n• ")}`,
+    exchangeBlockers: blocked.reasons,
   });
 }
 
@@ -814,6 +828,11 @@ router.post(
     if (!(await canSignOff(req.user, req.params.id))) {
       return res.status(403).json({ error: "Only the matter's fee earner or their supervisor can verify bank details." });
     }
+    // Money is only paid out to clients whose ID has been checked.
+    const unchecked = await uncheckedClients({ query }, req.user.firmId, req.params.id);
+    if (unchecked.length) {
+      return res.status(400).json({ error: `Bank details can't be verified for payment until the ID check is signed off for: ${unchecked.join(", ")}.` });
+    }
     const method = String(req.body.method || "");
     const note = String(req.body.note || "").trim() || null;
     if (!VERIFY_METHODS.includes(method)) return res.status(400).json({ error: "Choose how the details were verified." });
@@ -988,8 +1007,8 @@ router.post(
     const { stages } = await matterStages({ query }, req.params.id);
     if (typeof stageIndex !== "number" || stageIndex < 0 || stageIndex >= stages.length) return badStage(res, stages);
 
-    const blockers = await exchangeBlockers({ query }, req.user.firmId, req.params.id, stageIndex);
-    if (blockers.length) return blockedResponse(res, blockers);
+    const blockers = await stageBlockers({ query }, req.user.firmId, req.params.id, stageIndex);
+    if (blockers.reasons.length) return blockedResponse(res, blockers);
 
     if ((await firmRequiresSignoff(req.user.firmId)) && !(await canSignOff(req.user, req.params.id))) {
       return res.status(403).json({
@@ -1040,8 +1059,8 @@ router.post(
         await client_.query("ROLLBACK");
         return res.status(400).json({ error: "The matter is already at that stage." });
       }
-      const blockers = await exchangeBlockers(client_, req.user.firmId, req.params.id, stageIndex);
-      if (blockers.length) {
+      const blockers = await stageBlockers(client_, req.user.firmId, req.params.id, stageIndex);
+      if (blockers.reasons.length) {
         await client_.query("ROLLBACK");
         return blockedResponse(res, blockers);
       }
@@ -1105,8 +1124,8 @@ router.post(
       );
       const stageName = (await matterStages(client_, req.params.id)).stages[request.to_stage];
       if (approve) {
-        const blockers = await exchangeBlockers(client_, req.user.firmId, req.params.id, request.to_stage);
-        if (blockers.length) {
+        const blockers = await stageBlockers(client_, req.user.firmId, req.params.id, request.to_stage);
+        if (blockers.reasons.length) {
           await client_.query("ROLLBACK");
           return blockedResponse(res, blockers);
         }

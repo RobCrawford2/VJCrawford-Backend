@@ -79,6 +79,7 @@ export function adaptClient(c) {
     salutation: c.salutation || "", notes: c.notes || "",
     idVerifiedOn: c.id_verified_on ? String(c.id_verified_on).slice(0, 10) : "", idMethod: c.id_method || "",
     idVerifiedByName: c.id_verified_by_name || "", riskLevel: c.risk_level || "",
+    idReviewDue: c.id_review_due ? String(c.id_review_due).slice(0, 10) : "", cddOpenStatus: c.cdd_open_status || null,
     matterCount: c.matter_count, matters: c.matters,
   };
 }
