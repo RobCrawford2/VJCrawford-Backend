@@ -44,6 +44,7 @@ pool.on("error", (err) => {
   // A background client emitted an error (e.g. connection dropped). Log it
   // rather than crashing the whole server on a transient network blip.
   console.error("Unexpected error on idle Postgres client", err);
+  require("./utils/alerts").alert({ title: `Database connection error: ${err.message}` });
 });
 
 module.exports = {

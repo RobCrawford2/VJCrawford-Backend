@@ -2252,3 +2252,74 @@ test("department summary: caseload and fees per fee earner, for admins and super
   assert.equal((await report(marcus, "period=month")).status, 403);
   assert.equal((await report(lucy, "period=month")).status, 403);
 });
+
+test("two people editing at once: a save over someone else's change is refused, not silently overwritten", async () => {
+  const marcus = { Authorization: `Bearer ${await tokenFor("marcus")}` };
+  const lucy = { Authorization: `Bearer ${await tokenFor("lucy")}` };
+  const marcusId = (await request(app).get("/auth/me").set(marcus)).body.id;
+  const m = (await request(app).post("/matters").set(marcus).send({ address: "3 Clash Close", client: "Cleo Clash", type: "Purchase", feeEarnerId: marcusId, targetCompletion: "2027-03-01" })).body;
+
+  // Both open the file. Lucy changes the completion date; then Marcus, still looking at the old one, changes it too.
+  assert.equal((await request(app).patch(`/matters/${m.id}`).set(lucy).send({ targetCompletion: "2027-03-15", expected: { targetCompletion: "2027-03-01" } })).status, 200);
+  const clash = await request(app).patch(`/matters/${m.id}`).set(marcus).send({ targetCompletion: "2027-04-01", expected: { targetCompletion: "2027-03-01" } });
+  assert.equal(clash.status, 409);
+  assert.match(clash.body.error, /Lucy Brown changed the target completion/);
+  assert.equal((await request(app).get(`/matters/${m.id}`).set(marcus)).body.target_completion, "2027-03-15", "Lucy's change kept");
+  // Different fields don't clash; nor does saving the same value someone else just saved.
+  assert.equal((await request(app).patch(`/matters/${m.id}`).set(marcus).send({ lender: "Nationwide", expected: { lender: null } })).status, 200);
+  assert.equal((await request(app).patch(`/matters/${m.id}`).set(marcus).send({ targetCompletion: "2027-03-15", expected: { targetCompletion: "2027-03-01" } })).status, 200);
+  // Saves without `expected` (older screens, imports) still work as before.
+  assert.equal((await request(app).patch(`/matters/${m.id}`).set(marcus).send({ notes: "No check" })).status, 200);
+
+  // Client records.
+  const clientId = (await request(app).get(`/matters/${m.id}`).set(marcus)).body.clients[0].id;
+  assert.equal((await request(app).patch(`/clients/${clientId}`).set(lucy).send({ phone: "07700 900001", expected: { phone: "" } })).status, 200);
+  const c = await request(app).patch(`/clients/${clientId}`).set(marcus).send({ phone: "07700 900002", expected: { phone: "" } });
+  assert.equal(c.status, 409);
+  assert.match(c.body.error, /Lucy Brown changed the phone/);
+});
+
+test("health check reports the database, screen crashes are accepted, and alerts are rate-limited", async () => {
+  const health = await request(app).get("/health");
+  assert.equal(health.status, 200);
+  assert.equal(health.body.database, "ok");
+  assert.ok(health.body.connections && typeof health.body.connections.total === "number");
+
+  assert.equal((await request(app).post("/client-errors").send({ message: "x" })).status, 401, "signed-in users only");
+  const marcus = { Authorization: `Bearer ${await tokenFor("marcus")}` };
+  assert.equal((await request(app).post("/client-errors").set(marcus).send({ message: "Cannot read properties of undefined", where: "/matters?q=Smith" })).status, 204);
+
+  const { shouldSend, resetAlerts } = require("../src/utils/alerts");
+  resetAlerts();
+  const t = Date.now();
+  assert.ok(shouldSend("same problem", t), "first one goes");
+  assert.equal(shouldSend("same problem", t + 1000), null, "repeat within 10 minutes is held back");
+  assert.deepEqual(shouldSend("same problem", t + 11 * 60 * 1000), { repeats: 1 }, "then sent with the count of repeats");
+  for (let i = 0; i < 30; i++) shouldSend(`problem ${i}`, t + 12 * 60 * 1000);
+  assert.equal(shouldSend("one more", t + 12 * 60 * 1000), null, "no more than 20 an hour");
+  resetAlerts();
+});
+
+test("details card: ticking a box for the first time isn't a clash; a field someone else changed is", async () => {
+  const priya = { Authorization: `Bearer ${await tokenFor("priya")}` };
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const list = (await request(app).get("/matters?department=family&limit=100").set(priya)).body.matters;
+  let m, before;
+  for (const row of list) {
+    const d = (await request(app).get(`/matters/${row.id}`).set(priya)).body.details;
+    if (!d.confidentialAddress) { m = row; before = d; break; }
+  }
+  assert.ok(m, "a family file with the box unticked");
+  // Priya ticks the box (her screen saw it as false; it was never saved).
+  assert.equal((await request(app).patch(`/matters/${m.id}/details`).set(priya).send({ confidentialAddress: true, expected: { confidentialAddress: false } })).status, 200);
+  // David changes the court; Priya, still on the old page, changes it too.
+  assert.equal((await request(app).patch(`/matters/${m.id}/details`).set(david).send({ court: "Leeds Family Court", expected: { court: before.court ?? "" } })).status, 200);
+  const clash = await request(app).patch(`/matters/${m.id}/details`).set(priya).send({ court: "York Family Court", expected: { court: before.court ?? "" } });
+  assert.equal(clash.status, 409);
+  assert.match(clash.body.error, /changed the court/);
+  // Both earlier saves kept (merged, not overwritten).
+  const after = (await request(app).get(`/matters/${m.id}`).set(priya)).body.details;
+  assert.equal(after.court, "Leeds Family Court");
+  assert.equal(after.confidentialAddress, true);
+  await request(app).patch(`/matters/${m.id}/details`).set(priya).send({ confidentialAddress: false, court: before.court ?? "" });
+});

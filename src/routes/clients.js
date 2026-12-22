@@ -1,4 +1,5 @@
 const express = require("express");
+const { findConflict } = require("../utils/editConflicts");
 const { query } = require("../db");
 const asyncHandler = require("../utils/asyncHandler");
 const { requireAuth } = require("../middleware/auth");
@@ -162,6 +163,15 @@ router.patch(
     if (!client) return res.status(404).json({ error: "Client not found." });
     const problem = checkClient(req.body, { partial: true });
     if (problem) return res.status(400).json({ error: problem });
+    if (req.body.expected) {
+      const current = (await query(
+        `SELECT c.*, to_char(c.date_of_birth, 'YYYY-MM-DD') AS date_of_birth, u.name AS last_edited_by_name
+         FROM clients c LEFT JOIN users u ON u.id = c.last_edited_by WHERE c.id = $1`,
+        [client.id]
+      )).rows[0];
+      const conflict = findConflict(current, req.body, FIELDS);
+      if (conflict) return res.status(409).json(conflict);
+    }
     const sets = [];
     const params = [];
     for (const [key, column] of Object.entries(FIELDS)) {
@@ -171,6 +181,8 @@ router.patch(
       sets.push(`${column} = $${params.length}`);
     }
     if (!sets.length) return res.status(400).json({ error: "No recognised fields to update." });
+    params.push(req.user.id);
+    sets.push(`last_edited_by = $${params.length}`, "last_edited_at = now()");
     params.push(client.id);
     const result = await query(`UPDATE clients SET ${sets.join(", ")} WHERE id = $${params.length} RETURNING *`, params);
     res.json(result.rows[0]);

@@ -51,12 +51,16 @@ async function request(path, { method = "GET", body, formData, skipAuth = false,
   }
 
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    const err = new Error(data?.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
   }
   return data;
 }
 
 export const api = {
+  reportClientError: (body) => request("/client-errors", { method: "POST", body }),
   // ---- Auth ----
   login: (email, password) => request("/auth/login", { method: "POST", body: { email, password }, skipAuth: true }),
   register: (payload) => request("/auth/register", { method: "POST", body: payload, skipAuth: true }),

@@ -1,5 +1,8 @@
 const express = require("express");
 const cors = require("cors");
+const { pool } = require("./db");
+const { alert } = require("./utils/alerts");
+const { requireAuth } = require("./middleware/auth");
 
 const authRoutes = require("./routes/auth");
 const matterRoutes = require("./routes/matters");
@@ -35,11 +38,20 @@ app.use(
   })
 );
 
-// Basic request logging — swap for a real logger (pino/winston) before production.
+// Request logging. Requests slower than SLOW_REQUEST_MS (default 3 seconds) are
+// flagged, so a page getting slow as the firm grows shows up before people complain.
+const SLOW_MS = Number(process.env.SLOW_REQUEST_MS) || 3000;
 app.use((req, res, next) => {
   const start = Date.now();
   res.on("finish", () => {
-    console.log(`${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - start}ms`);
+    const ms = Date.now() - start;
+    // Paths only (no query strings): searches can contain client names.
+    const path = req.originalUrl.split("?")[0];
+    console.log(`${req.method} ${path} ${res.statusCode} ${ms}ms`);
+    if (ms > SLOW_MS) {
+      console.warn(`[slow] ${req.method} ${path} took ${ms}ms`);
+      alert({ title: `Slow page: ${req.method} ${path.replace(/[0-9a-f-]{36}/g, ":id")} took ${(ms / 1000).toFixed(1)}s`, key: `slow ${req.method} ${path.replace(/[0-9a-f-]{36}/g, ":id")}` });
+    }
   });
   next();
 });
@@ -48,14 +60,39 @@ app.use((req, res, next) => {
 // database migration is visible without digging through host logs.
 app.locals.setup = { migrations: "pending" };
 
-app.get("/health", (req, res) => {
+// For an uptime monitor (e.g. UptimeRobot) to check every few minutes: it answers
+// 503 if the database can't be reached, so "the site is up but broken" is caught too.
+app.get("/health", async (req, res) => {
   const { migrations, error } = app.locals.setup;
-  res.json({
-    status: migrations === "failed" ? "degraded" : "ok",
+  let database = "ok";
+  try {
+    await Promise.race([pool.query("SELECT 1"), new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 3000))]);
+  } catch (err) {
+    database = "unreachable";
+  }
+  const healthy = database === "ok" && migrations !== "failed";
+  res.status(database === "ok" ? 200 : 503).json({
+    status: healthy ? "ok" : "degraded",
+    database,
     migrations,
     ...(error ? { error } : {}),
     // Render sets RENDER_GIT_COMMIT — shows which version is actually running.
     version: (process.env.RENDER_GIT_COMMIT || "").slice(0, 7) || undefined,
+    // How busy the database connections are (for spotting when to add capacity).
+    connections: { total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount },
+  });
+});
+
+// The screens report their own crashes here, so they're alerted like server errors.
+// Signed-in users only; a short, capped message (no form contents are sent).
+app.post("/client-errors", (req, res) => {
+  requireAuth(req, res, () => {
+    const clip = (v, n) => String(v || "").slice(0, n);
+    const message = clip(req.body?.message, 300);
+    const where = clip(req.body?.where, 200).split("?")[0];
+    console.error(`[screen-error] user=${req.user.id} at ${where}: ${message}\n${clip(req.body?.stack, 1500)}`);
+    alert({ title: `A screen crashed: ${message}`, detail: `Where: ${where}\nUser: ${req.user.id}\n${clip(req.body?.stack, 800)}`, key: `screen ${message}` });
+    res.status(204).end();
   });
 });
 
@@ -93,7 +130,15 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   // A short reference ties the message the user sees to this log entry.
   const ref = `ERR-${Date.now().toString(36).slice(-4)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
-  console.error(`[error] ${ref} ${req.method} ${req.originalUrl} user=${req.user?.id || "-"}`, err);
+  console.error(`[error] ${ref} ${req.method} ${req.originalUrl.split("?")[0]} user=${req.user?.id || "-"}`, err);
+  // Expected problems (bad input, duplicates…) get their own replies below; only
+  // genuine failures are alerted.
+  const expected = ["23505", "22P02", "22007", "22008", "23502", "23514", "22001", "22003"].includes(err.code)
+    || (err.status && err.status < 500) || err.type === "entity.parse.failed" || err.code === "LIMIT_FILE_SIZE";
+  if (!expected) {
+    const route = `${req.method} ${req.originalUrl.split("?")[0]}`.replace(/[0-9a-f-]{36}/g, ":id");
+    alert({ title: `Error on ${route}: ${err.message}`, detail: `Reference ${ref} · user ${req.user?.id || "-"}\n${(err.stack || "").split("\n").slice(0, 6).join("\n")}`, key: `${route} ${err.message}` });
+  }
 
   if (err.code === "23505") {
     // Postgres unique_violation

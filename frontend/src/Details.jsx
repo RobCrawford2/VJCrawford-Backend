@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { FileText, Pencil, ShieldAlert } from "lucide-react";
 import { api } from "./api";
+import { changedOnly, isConflict, offerReload } from "./editing";
 import { notify } from "./notify";
 import { FieldInput, showFieldValue } from "./Practice";
 
@@ -75,10 +76,13 @@ function DetailsForm({ matter, fields, onCancel, onSaved }) {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.updateDetails(matter.id, f);
+      const before = Object.fromEntries(fields.map((x) => [x.key, x.kind === "bool" ? !!matter.details[x.key] : blankIfNull(matter.details[x.key])]));
+      const body = changedOnly(f, before);
+      if (body) await api.updateDetails(matter.id, body);
       await onSaved();
     } catch (err) {
-      notify(err.message || "Couldn't save the details.");
+      if (isConflict(err)) { if (await offerReload(err, onSaved)) return; }
+      else notify(err.message || "Couldn't save the details.");
     } finally {
       setBusy(false);
     }

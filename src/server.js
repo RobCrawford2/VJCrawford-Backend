@@ -5,7 +5,17 @@ const { pool } = require("./db");
 const { runMigrations } = require("../scripts/migrate");
 const { runSeed } = require("../scripts/seed");
 
+const { alert } = require("./utils/alerts");
+
 const PORT = process.env.PORT || 4000;
+
+// A failure outside any request (a background job, a dropped database
+// connection) would otherwise only reach the logs.
+process.on("unhandledRejection", (err) => {
+  console.error("[unhandled]", err);
+  alert({ title: `Background error: ${err?.message || err}`, detail: String(err?.stack || "").split("\n").slice(0, 6).join("\n") });
+});
+
 
 // Start listening FIRST, then run setup in the background. This matters on
 // hosts that kill the process if it doesn't bind a port quickly (Render's
@@ -43,6 +53,7 @@ app.listen(PORT, () => {
       }
     } catch (err) {
       console.error("[boot] Setup on boot failed:", err.message);
+      alert({ title: `Start-up failed: ${err.message}`, detail: "The database update (migration) didn't complete. See /health." });
       if (app.locals.setup.migrations !== "ok") app.locals.setup = { migrations: "failed", error: err.message };
     }
   })();

@@ -93,8 +93,8 @@ function fileReviewDue(m, lastReviewedOn, months) {
 }
 
 /** Everything about the matter for the overview cards and the needs-attention list. */
-async function matterQuality(user, m) {
-  const firm = await firmQualitySettings(user.firmId);
+async function matterQuality(user, m, firmSettings = null) {
+  const firm = firmSettings || await firmQualitySettings(user.firmId);
   const [checks, reviews, complaints] = await Promise.all([
     query(
       `SELECT k.*, to_char(k.checked_on, 'YYYY-MM-DD') AS checked_on, u.name AS checked_by_name

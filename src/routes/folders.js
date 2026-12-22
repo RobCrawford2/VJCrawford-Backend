@@ -48,8 +48,8 @@ async function addFolders(db, matterId, names) {
  * First time a matter is opened (or when it's created): give it the
  * standard folders, and file any existing documents by their category.
  */
-async function ensureFolders(db, matterId) {
-  const m = (await db.query(`SELECT firm_id, department, folders_ready FROM matters WHERE id = $1`, [matterId])).rows[0];
+async function ensureFolders(db, matterId, row = null) {
+  const m = row || (await db.query(`SELECT firm_id, department, folders_ready FROM matters WHERE id = $1`, [matterId])).rows[0];
   if (!m || m.folders_ready) return;
   // Only one request does the set-up, even if two open the matter at once.
   const claimed = await db.query(`UPDATE matters SET folders_ready = true WHERE id = $1 AND NOT folders_ready RETURNING id`, [matterId]);

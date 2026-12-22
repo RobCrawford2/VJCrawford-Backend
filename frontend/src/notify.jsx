@@ -55,8 +55,9 @@ export function Notifications() {
           </div>
         ))}
       </div>
+      {/* Questions sit above any open form or panel they may be asked from. */}
       {dialog && (
-        <div className="ac-overlay center" onClick={() => answer(false)}>
+        <div className="ac-overlay center" style={{ zIndex: 150 }} onClick={() => answer(false)}>
           <div className="ac-modal" onClick={(e) => e.stopPropagation()} role="alertdialog" style={{ width: 420 }}>
             <p style={{ fontSize: 14, marginTop: 0, whiteSpace: "pre-line" }}>{dialog.message}</p>
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>

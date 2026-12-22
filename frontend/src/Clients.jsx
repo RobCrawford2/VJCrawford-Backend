@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Search, Plus, ShieldCheck, AlertTriangle, CheckCircle2, Users, ChevronRight, Trash2, UserPlus } from "lucide-react";
 import { api } from "./api";
+import { changedOnly, isConflict, offerReload } from "./editing";
 import { adaptClient } from "./adapters";
 import { notify, confirmAction } from "./notify";
 import { partyRoles } from "./areas";
@@ -280,8 +281,15 @@ function ClientDetail({ clientId, onBack, onOpenMatter, onChanged }) {
 
   async function save(e) {
     e.preventDefault();
-    try { await api.updateClient(client.id, f); setEditing(false); await reloadAll(); notify("Client record saved.", "success"); }
-    catch (err) { notify(err.message || "Couldn't save."); }
+    try {
+      const before = Object.fromEntries(Object.keys(f).map((k) => [k, client[k]]));
+      const body = changedOnly(f, before);
+      if (body) await api.updateClient(client.id, body);
+      setEditing(false); await reloadAll(); notify("Client record saved.", "success");
+    } catch (err) {
+      if (isConflict(err)) { if (await offerReload(err, reloadAll)) setEditing(false); }
+      else notify(err.message || "Couldn't save.");
+    }
   }
 
   return (

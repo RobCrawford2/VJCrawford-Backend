@@ -246,6 +246,27 @@ seeding with a log message if `DEMO_PASSWORD` is missing. Seeding wipes and
 recreates the demo firm, so set `SEED_ON_BOOT` back to `false` once it has
 run.
 
+### Knowing when something goes wrong
+
+- **Alerts:** set `ALERT_WEBHOOK_URL` to an incoming-webhook link from a
+  Teams, Slack, Google Chat or Discord channel. Unexpected server errors,
+  screens that crash in someone's browser, slow pages (over
+  `SLOW_REQUEST_MS`, default 3 seconds) and start-up failures are posted
+  there. Alerts carry the error, the page and the user's id, never client
+  details; the same problem is posted at most once every 10 minutes, and no
+  more than 20 alerts an hour.
+- **Uptime:** point a free uptime monitor (e.g. UptimeRobot) at
+  `/health` every 5 minutes. It answers 503 if the database can't be
+  reached, and shows how busy the database connections are.
+
+### Two people editing the same record
+
+Saves of a matter's details, its practice-area details and client records
+send the values as they were when the person opened the form. If someone
+else has changed one of those fields since, the save is refused (409) with
+who changed what and when, and the screen offers to reload, so nobody's
+work is silently overwritten. Different fields never clash.
+
 Whichever you choose, set real environment variables (never commit `.env`),
 put the API behind HTTPS, and set `CORS_ORIGIN` to your actual deployed
 frontend URL.
