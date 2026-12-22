@@ -4,7 +4,7 @@ import {
   X, Check, Building2, Clock, ArrowLeft, PoundSterling, Home as HomeIcon,
   Scale, Landmark, KeyRound, Send, Paperclip, StickyNote, RotateCcw,
   ShieldCheck, FileSearch, FileSignature, Stamp, AlertTriangle, Link2, Gavel,
-  Settings as SettingsIcon, BookOpen, Copy, CheckCircle2, Download, Plug, Bell, ListChecks, LogOut, Lock, Upload, Mic, Pencil, Trash2, Eye, EyeOff, Folder, Archive
+  Settings as SettingsIcon, BookOpen, Copy, CheckCircle2, Download, Plug, Bell, ListChecks, LogOut, Lock, Upload, Mic, Pencil, Trash2, Eye, EyeOff, Folder, Archive, BarChart3
 } from "lucide-react";
 import Papa from "papaparse";
 import Login from "./Login";
@@ -29,6 +29,7 @@ import { taskAction } from "./taskActions";
 import { SearchOrdering, SearchProviderSetting } from "./SearchOrders";
 import { IdCheckSettings, cddAttention } from "./IdChecks";
 import { QualityPanel, OtherSideCheckCard, FileReviewCard, qualityAttention } from "./Quality";
+import { DepartmentReportPanel } from "./DepartmentReport";
 import { TimeTab, TimesheetPanel, TimerChip, RecordTimerModal, FUNDING_LABELS } from "./Billing";
 import { api, setAuthToken, getStoredToken, setUnauthorizedHandler } from "./api";
 import { adaptMatter, adaptTaskRow, userName, toApiNewMatter, toApiMatterPatch } from "./adapters";
@@ -539,6 +540,7 @@ export default function App() {
   const [showStaff, setShowStaff] = useState(false);
   const [showUndertakings, setShowUndertakings] = useState(false);
   const [showQuality, setShowQuality] = useState(false);
+  const [showDeptReport, setShowDeptReport] = useState(false);
   const [showSafeCustody, setShowSafeCustody] = useState(false);
   // A task picked in the firm-wide task list: the matter opens where it's done (see MatterDetail).
   const [pendingTask, setPendingTask] = useState(null);
@@ -1963,6 +1965,11 @@ export default function App() {
           <button className="ac-iconbtn ac-topbtn" onClick={() => setShowUndertakings(true)} title="Undertakings register">
             <Gavel size={17} /><span className="lbl">Undertakings</span>
           </button>
+          {(authUser.role === "admin" || authUser.role === "supervisor") && (
+            <button className="ac-iconbtn ac-topbtn" onClick={() => setShowDeptReport(true)} title="Department summary: caseloads, fees and performance">
+              <BarChart3 size={17} /><span className="lbl">Department</span>
+            </button>
+          )}
           <button className="ac-iconbtn ac-topbtn" onClick={() => setShowQuality(true)} title="Compliance: file reviews, complaints, training, policies and risks (CQS)">
             <ShieldCheck size={17} /><span className="lbl">Compliance</span>
           </button>
@@ -2358,6 +2365,10 @@ export default function App() {
         />
       )}
       {showSafeCustody && <SafeCustodyPanel onClose={() => setShowSafeCustody(false)} onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); }} />}
+      {showDeptReport && (
+        <DepartmentReportPanel onClose={() => setShowDeptReport(false)}
+          onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); setShowDeptReport(false); }} />
+      )}
       {showQuality && (
         <QualityPanel users={users} onClose={() => setShowQuality(false)}
           onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); setShowQuality(false); }} />

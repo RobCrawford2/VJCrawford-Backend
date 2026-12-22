@@ -2218,3 +2218,37 @@ test("quality scheme records: other side check before exchange, file reviews, tr
     await pool.query(`UPDATE users SET role = $1 WHERE email LIKE 'sarah@%'`, [sarahRole]);
   }
 });
+
+test("department summary: caseload and fees per fee earner, for admins and supervisors only", async () => {
+  const marcus = { Authorization: `Bearer ${await tokenFor("marcus")}` };
+  const lucy = { Authorization: `Bearer ${await tokenFor("lucy")}` };
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const marcusId = (await request(app).get("/auth/me").set(marcus)).body.id;
+  const report = (who, qs) => request(app).get(`/reports/department?${qs}`).set(who);
+
+  const before = (await report(david, "department=conveyancing&period=month")).body.feeEarners.find((e) => e.id === marcusId) || { open: 0, expectedFees: 0, wip: 0, newInPeriod: 0 };
+  // A fixed fee on one file; the legal fee line on the completion statement on another; some unbilled time.
+  const a = (await request(app).post("/matters").set(marcus).send({ address: "1 Report Road", client: "Rita Report", type: "Purchase", feeEarnerId: marcusId, feeEstimate: 1200 })).body;
+  const b = (await request(app).post("/matters").set(marcus).send({ address: "2 Report Road", client: "Rob Report", type: "Sale", feeEarnerId: marcusId })).body;
+  await request(app).patch(`/matters/${b.id}`).set(marcus).send({ costs: [{ description: "Our legal fee", amount: 900, vat: true }, { description: "Search fee", amount: 300, vat: true }] });
+  await pool.query(`INSERT INTO time_entries (matter_id, user_id, work_date, units, rate, amount, activity) VALUES ($1, $2, CURRENT_DATE, 5, 200, 100, 'Attendance')`, [a.id, marcusId]);
+
+  const r = await report(david, "department=conveyancing&period=month");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.scope, "firm");
+  const m = r.body.feeEarners.find((e) => e.id === marcusId);
+  assert.equal(m.open, before.open + 2);
+  assert.equal(m.newInPeriod, before.newInPeriod + 2);
+  assert.equal(m.expectedFees, before.expectedFees + 2100);
+  assert.equal(m.wip, before.wip + 100);
+  assert.ok(m.hours >= 0.5);
+  assert.ok(r.body.conveyancing && r.body.trend.length === 12 && r.body.stages.length > 0);
+  assert.ok(r.body.departments.some((d) => d.key === "conveyancing"));
+
+  // Whole firm, other periods.
+  assert.equal((await report(david, "period=year")).status, 200);
+  assert.equal((await report(david, "department=nonsense&period=month")).status, 400);
+  // Not for fee earners or support staff.
+  assert.equal((await report(marcus, "period=month")).status, 403);
+  assert.equal((await report(lucy, "period=month")).status, 403);
+});

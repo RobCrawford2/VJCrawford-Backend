@@ -170,6 +170,7 @@ export const api = {
   getTasks: (mine) => request(`/tasks${mine ? "?mine=true" : ""}`),
   getUpcoming: (days = 7) => request(`/matters/upcoming?days=${days}`),
   getUndertakings: (status) => request(`/undertakings${status ? `?status=${status}` : ""}`),
+  getDepartmentReport: ({ department, period }) => request(`/reports/department?period=${encodeURIComponent(period)}${department ? `&department=${encodeURIComponent(department)}` : ""}`),
   // Quality scheme (CQS) records
   getQualityOverview: () => request(`/quality/overview`),
   updateQualitySettings: (payload) => request(`/quality/settings`, { method: "PATCH", body: payload }),
