@@ -9,6 +9,10 @@ const dateTime = (dt) => {
   const [d, t] = String(dt).split("T");
   return `${date(d)} ${t ? t.slice(0, 5) : ""}`.trim();
 };
+/** Rounds to pence. */
+const round2 = (v) => Math.round(Number(v) * 100) / 100;
+/** Money, or null when there's no figure (letters leave the placeholder in place). */
+const moneyOrNull = (v) => (v === null || v === undefined || v === "" ? null : money(v));
 const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 /** "in 5 days" / "today" / "3 days ago" */
@@ -18,4 +22,4 @@ function relative(days) {
   return `${plural(-days, "day")} ago`;
 }
 
-module.exports = { money, date, dateTime, plural, relative };
+module.exports = { money, moneyOrNull, round2, date, dateTime, plural, relative };

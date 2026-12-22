@@ -82,7 +82,7 @@ const CATEGORIES = {
 };
 
 const n = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? 0 : Number(v));
-const round2 = (v) => Math.round(v * 100) / 100;
+const { round2 } = require("../utils/format");
 
 /** The client's share of an item under the proposal, %: as set, or by default the client's own 100%, joint 50%, other party's 0%. */
 function proposedPercent(item) {

@@ -17,13 +17,12 @@ const { query, pool } = require("../db");
 const asyncHandler = require("../utils/asyncHandler");
 const { requireAuth } = require("../middleware/auth");
 const { matterVisibilityClause } = require("../utils/permissions");
-const { ukToday } = require("../utils/dates");
+const { ukToday, DATE_RE } = require("../utils/dates");
 const { buildBill } = require("../reports/bill");
 
 const { vatPercent } = require("../services/compliance");
 const ACTIVITIES = ["Attendance (meeting)", "Telephone call", "Letter / email out", "Perusal / reading", "Drafting", "Research", "Court / hearing", "Travel / waiting", "Preparation", "Other"];
-const round2 = (n) => Math.round(n * 100) / 100;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const { round2 } = require("../utils/format");
 
 const matterRouter = express.Router();
 matterRouter.use(requireAuth);
@@ -51,7 +50,7 @@ async function visibleMatter(req, res) {
 const canManage = (user, m) =>
   user.role === "admin" || m.fee_earner_id === user.id || (user.role === "supervisor" && (m.supervisor_id === user.id || m.fee_earner_supervisor_id === user.id));
 
-const money = (n) => `£${Number(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const { money } = require("../utils/format");
 
 /** Running totals for a matter: unbilled time, billed costs and the estimate. */
 async function billingSummary(db, matterId) {

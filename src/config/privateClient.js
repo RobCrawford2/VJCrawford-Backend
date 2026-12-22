@@ -82,7 +82,7 @@ const GIFT_TYPES = ["Specific gift", "Pecuniary legacy", "Share of residue"];
 const IHT = { nilRateBand: 325000, residenceNilRateBand: 175000, taperThreshold: 2000000, rate: 0.4, charityRate: 0.36 };
 
 const n = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? 0 : Number(v));
-const round2 = (v) => Math.round(v * 100) / 100;
+const { round2 } = require("../utils/format");
 
 /**
  * Totals, inheritance tax estimate and distribution for an estate.

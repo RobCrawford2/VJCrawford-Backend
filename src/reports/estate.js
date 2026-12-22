@@ -4,10 +4,10 @@
  * their payment with a form of receipt. As with the other drafts, anything
  * the system doesn't hold is a yellow-highlighted [placeholder].
  */
-const { Document, Packer, Paragraph, AlignmentType } = require("docx");
+const { Document, Packer, Paragraph } = require("docx");
 const { helpers } = require("./letters");
 
-const { FONT, formatDate, money, num, runs, para, bold, letterTop, signOff, statementTable } = helpers;
+const { FONT, formatDate, money, num, runs, para, letterTop, signOff, statementTable } = helpers;
 
 const deceasedName = (ctx) => ctx.details.deceasedName || null;
 const late = (ctx) => (deceasedName(ctx) ? `the late ${deceasedName(ctx)}` : { ph: "the late [name]" });
