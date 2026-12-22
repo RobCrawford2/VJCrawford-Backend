@@ -18,7 +18,7 @@ const PASSWORD = "password123";
  *  switched off; the due diligence test switches it back on. */
 async function seedForTests(db, opts) {
   await runSeed(db, opts);
-  await db.query(`UPDATE firms SET require_cdd = false`);
+  await db.query(`UPDATE firms SET require_cdd = false, require_other_side_check = false`);
 }
 const email = (name) => `${name}@vjcrawfordlaw.co.uk`;
 
@@ -2118,4 +2118,137 @@ test("client due diligence: e-ID or manual check, fee earner sign-off with risk 
   } finally {
     await pool.query(`UPDATE firms SET require_cdd = false, id_provider = NULL`);
   }
+});
+
+test("quality scheme records: other side check before exchange, file reviews, training, complaints, policies", async () => {
+  const marcus = { Authorization: `Bearer ${await tokenFor("marcus")}` };
+  const lucy = { Authorization: `Bearer ${await tokenFor("lucy")}` }; // Marcus's secretary
+  const sarah = { Authorization: `Bearer ${await tokenFor("sarah")}` };
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const marcusId = (await request(app).get("/auth/me").set(marcus)).body.id;
+  const { CONVEYANCING_STAGES } = require("../src/config/areas");
+  const exchange = CONVEYANCING_STAGES.indexOf("Exchange");
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const plusMonths = (n) => { const d = new Date(); d.setMonth(d.getMonth() + n); return iso(d).slice(0, 7); };
+  await pool.query(`UPDATE firms SET require_other_side_check = true, require_exchange_checks = false`);
+  // Sarah supervises this file (the demo firm's only other supervisor is the admin, who doesn't review files).
+  const sarahRole = (await pool.query(`SELECT role FROM users WHERE email LIKE 'sarah@%'`)).rows[0].role;
+  await pool.query(`UPDATE users SET role = 'supervisor' WHERE email LIKE 'sarah@%'`);
+  try {
+    const m = (await request(app).post("/matters").set(marcus).send({ address: "8 Quality Row", client: "Quinn Client", type: "Purchase", feeEarnerId: marcusId })).body;
+    await pool.query(`UPDATE matters SET supervisor_id = (SELECT id FROM users WHERE email LIKE 'sarah@%') WHERE id = $1`, [m.id]);
+    const toExchange = () => request(app).post(`/matters/${m.id}/stage`).set(marcus).send({ stageIndex: exchange });
+
+    // The other side's solicitors must be checked as genuine before exchange.
+    assert.match((await toExchange()).body.error, /aren't recorded on the file/);
+    await request(app).patch(`/matters/${m.id}`).set(marcus).send({ otherSideSolicitor: "Hedley & Bourne LLP" });
+    assert.match((await toExchange()).body.error, /Hedley & Bourne LLP hasn't been checked/);
+    const check = (body) => request(app).post(`/quality/matters/${m.id}/other-side-check`).set(lucy).send({ method: "Lawyer Checker", ...body });
+    assert.match((await check({ result: "concerns" })).body.error, /Describe the concerns/);
+    assert.equal((await check({ result: "concerns", notes: "Email domain doesn't match the SRA register" })).status, 201);
+    assert.match((await toExchange()).body.error, /Concerns were recorded/);
+    assert.match((await check({ result: "verified" })).body.error, /taken from the register/);
+    assert.equal((await check({ result: "verified", contactConfirmed: true, sraNumber: "123456" })).status, 201);
+    let quality = (await request(app).get(`/quality/matters/${m.id}`).set(marcus)).body;
+    assert.equal(quality.otherSide.current.result, "verified");
+    assert.equal(quality.otherSide.history.length, 2);
+    assert.equal((await toExchange()).status, 200);
+
+    // File reviews: by someone other than the file's own fee earner; the fee earner completes the actions.
+    const answers = Object.fromEntries(quality.fileReview.checklist.map((c) => [c.key, "yes"]));
+    const review = (who, body) => request(app).post(`/quality/matters/${m.id}/file-reviews`).set(who).send(body);
+    assert.equal((await review(lucy, { checklist: answers })).status, 403);
+    assert.match((await review(marcus, { checklist: answers })).body.error, /someone other than its own fee earner/);
+    assert.match((await review(sarah, { checklist: { client_care: "yes" } })).body.error, /Answer every point/);
+    assert.match((await review(sarah, { checklist: { ...answers, costs: "no" } })).body.error, /what needs to be done/);
+    const r = await review(sarah, { checklist: { ...answers, costs: "no" }, actions: "Send the client an updated costs estimate" });
+    assert.equal(r.status, 201);
+    assert.equal(r.body.outcome, "actions_required");
+    quality = (await request(app).get(`/quality/matters/${m.id}`).set(marcus)).body;
+    assert.equal(quality.fileReview.due.slice(0, 7), plusMonths(6));
+    const done = (who) => request(app).post(`/quality/matters/${m.id}/file-reviews/${r.body.id}/actions-done`).set(who).send({ note: "Sent" });
+    assert.equal((await done(lucy)).status, 403);
+    assert.equal((await done(marcus)).status, 200);
+    assert.equal((await done(marcus)).status, 404);
+    const list = (await request(app).get("/quality/file-reviews").set(sarah)).body;
+    assert.ok(list.find((f) => f.matterId === m.id && f.lastOutcome === "actions_required" && !f.actionsOpen));
+
+    // Training: your own, or a manager adds anyone's; CQS training due after the firm's period.
+    const lucyId = (await request(app).get("/auth/me").set(lucy)).body.id;
+    const course = { course: "CQS mandatory training 2026", completedOn: iso(new Date()), cqsMandatory: true };
+    assert.equal((await request(app).post("/quality/training").set(lucy).send(course)).status, 201);
+    assert.equal((await request(app).post("/quality/training").set(lucy).send({ ...course, userId: marcusId })).status, 403);
+    assert.equal((await request(app).post("/quality/training").set(david).send({ ...course, userId: marcusId })).status, 201);
+    const mine = (await request(app).get("/quality/training").set(lucy)).body;
+    assert.deepEqual(mine.staff.map((s) => s.id), [lucyId]);
+    assert.equal(mine.staff[0].cqsDue.slice(0, 7), plusMonths(12));
+    assert.ok((await request(app).get("/quality/training").set(david)).body.staff.length > 3);
+    assert.equal((await request(app).patch(`/quality/training/staff/${lucyId}`).set(lucy).send({ cqsTrainingRequired: false })).status, 403);
+
+    // Complaints: anyone logs one; the handler or a manager deals with it; outcome needed to close.
+    const c = await request(app).post("/quality/complaints").set(lucy).send({ matterId: m.id, complainant: "Quinn Client", summary: "Calls not returned", category: "communication" });
+    assert.equal(c.status, 201);
+    const received = new Date(`${c.body.received_on}T12:00:00Z`); received.setUTCDate(received.getUTCDate() + 56);
+    assert.equal(c.body.final_response_due, iso(received));
+    assert.ok((await request(app).get("/quality/complaints").set(marcus)).body.some((x) => x.id === c.body.id), "the file's fee earner sees it");
+    assert.equal((await request(app).patch(`/quality/complaints/${c.body.id}`).set(lucy).send({ status: "resolved" })).status, 403);
+    assert.match((await request(app).patch(`/quality/complaints/${c.body.id}`).set(david).send({ status: "resolved" })).body.error, /outcome/);
+    const closedC = await request(app).patch(`/quality/complaints/${c.body.id}`).set(david).send({ status: "resolved", outcome: "Apologised; weekly updates agreed", finalResponseOn: iso(new Date()) });
+    assert.equal(closedC.body.status, "resolved");
+
+    // Policies and the risk register: a starting list, maintained by managers, reviewed by the owner.
+    const policies = (await request(app).get("/quality/policies").set(lucy)).body;
+    assert.ok(policies.filter((p) => p.kind === "policy").length >= 8 && policies.filter((p) => p.kind === "risk").length >= 6);
+    assert.equal((await request(app).post("/quality/policies").set(lucy).send({ kind: "policy", title: "Mine" })).status, 403);
+    const p = policies[0];
+    assert.equal((await request(app).post(`/quality/policies/${p.id}/review`).set(lucy).send({})).status, 403);
+    assert.equal((await request(app).patch(`/quality/policies/${p.id}`).set(david).send({ ownerId: lucyId })).status, 200);
+    const reviewed = await request(app).post(`/quality/policies/${p.id}/review`).set(lucy).send({ note: "No change" });
+    assert.equal(reviewed.status, 200);
+    assert.equal(String(reviewed.body.next_review_due).slice(0, 7), plusMonths(12));
+    const added = await request(app).post("/quality/policies").set(david).send({ kind: "risk", title: "Lender panel removal", likelihood: "low", impact: "high" });
+    assert.equal(added.status, 201);
+
+    // What's waiting on each person, and the firm settings (admin only).
+    assert.equal((await request(app).get("/quality/overview").set(lucy)).status, 200);
+    assert.equal((await request(app).patch("/quality/settings").set(lucy).send({ fileReviewMonths: 3 })).status, 403);
+    assert.equal((await request(app).patch("/quality/settings").set(david).send({ fileReviewMonths: 3 })).body.file_review_months, 3);
+  } finally {
+    await pool.query(`UPDATE firms SET require_other_side_check = false, require_exchange_checks = true, file_review_months = 6`);
+    await pool.query(`UPDATE users SET role = $1 WHERE email LIKE 'sarah@%'`, [sarahRole]);
+  }
+});
+
+test("department summary: caseload and fees per fee earner, for admins and supervisors only", async () => {
+  const marcus = { Authorization: `Bearer ${await tokenFor("marcus")}` };
+  const lucy = { Authorization: `Bearer ${await tokenFor("lucy")}` };
+  const david = { Authorization: `Bearer ${await tokenFor("david")}` };
+  const marcusId = (await request(app).get("/auth/me").set(marcus)).body.id;
+  const report = (who, qs) => request(app).get(`/reports/department?${qs}`).set(who);
+
+  const before = (await report(david, "department=conveyancing&period=month")).body.feeEarners.find((e) => e.id === marcusId) || { open: 0, expectedFees: 0, wip: 0, newInPeriod: 0 };
+  // A fixed fee on one file; the legal fee line on the completion statement on another; some unbilled time.
+  const a = (await request(app).post("/matters").set(marcus).send({ address: "1 Report Road", client: "Rita Report", type: "Purchase", feeEarnerId: marcusId, feeEstimate: 1200 })).body;
+  const b = (await request(app).post("/matters").set(marcus).send({ address: "2 Report Road", client: "Rob Report", type: "Sale", feeEarnerId: marcusId })).body;
+  await request(app).patch(`/matters/${b.id}`).set(marcus).send({ costs: [{ description: "Our legal fee", amount: 900, vat: true }, { description: "Search fee", amount: 300, vat: true }] });
+  await pool.query(`INSERT INTO time_entries (matter_id, user_id, work_date, units, rate, amount, activity) VALUES ($1, $2, CURRENT_DATE, 5, 200, 100, 'Attendance')`, [a.id, marcusId]);
+
+  const r = await report(david, "department=conveyancing&period=month");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.scope, "firm");
+  const m = r.body.feeEarners.find((e) => e.id === marcusId);
+  assert.equal(m.open, before.open + 2);
+  assert.equal(m.newInPeriod, before.newInPeriod + 2);
+  assert.equal(m.expectedFees, before.expectedFees + 2100);
+  assert.equal(m.wip, before.wip + 100);
+  assert.ok(m.hours >= 0.5);
+  assert.ok(r.body.conveyancing && r.body.trend.length === 12 && r.body.stages.length > 0);
+  assert.ok(r.body.departments.some((d) => d.key === "conveyancing"));
+
+  // Whole firm, other periods.
+  assert.equal((await report(david, "period=year")).status, 200);
+  assert.equal((await report(david, "department=nonsense&period=month")).status, 400);
+  // Not for fee earners or support staff.
+  assert.equal((await report(marcus, "period=month")).status, 403);
+  assert.equal((await report(lucy, "period=month")).status, 403);
 });

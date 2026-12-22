@@ -25,6 +25,7 @@ const { familyDetail } = require("./family");
 const { practiceDetail } = require("./lists");
 const { searchOrdersFor } = require("./searchOrders");
 const { cddBlockers, uncheckedClients } = require("../services/cdd");
+const { otherSideBlockers, matterQuality } = require("../services/quality");
 const { PRECEDENTS } = require("../reports/letters");
 const { vatPercent, precedentWording, precedentReviewWarning } = require("../services/compliance");
 const { addStageTasks, standardTasksFor } = require("../utils/stageTasks");
@@ -206,6 +207,7 @@ async function stageBlockers(db, firmId, matterId, toStage) {
   const reasons = [
     ...(await cddBlockers(db, firmId, matterId, toStage, stages.length)),
     ...(await exchangeBlockers(db, firmId, matterId, toStage)),
+    ...(await otherSideBlockers(db, firmId, matterId, toStage)),
   ];
   return { reasons, stageName: stages[toStage] };
 }
@@ -682,6 +684,7 @@ router.get(
       canSignOffStages: canSign,
       canReassign: await canReassign(req.user, req.params.id),
       stageMovesNeedSignoff: requireSignoff && !canSign,
+      quality: await matterQuality(req.user, (await query(`SELECT * FROM matters WHERE id = $1`, [req.params.id])).rows[0]),
     });
   })
 );
