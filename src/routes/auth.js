@@ -1,6 +1,5 @@
 const express = require("express");
-const bcrypt = require("bcryptjs");
-const { hashPassword, needsRehash } = require("../utils/passwords");
+const { hashPassword, verifyPassword, needsRehash } = require("../utils/passwords");
 const jwt = require("jsonwebtoken");
 const { query } = require("../db");
 const asyncHandler = require("../utils/asyncHandler");
@@ -108,7 +107,7 @@ router.post(
       return res.status(401).json({ error: "Invalid email or password." });
     }
 
-    const ok = await bcrypt.compare(password, user.password_hash);
+    const ok = await verifyPassword(password, user.password_hash);
     if (!ok) {
       return res.status(401).json({ error: "Invalid email or password." });
     }
@@ -171,7 +170,7 @@ router.post(
     const result = await query(`SELECT password_hash FROM users WHERE id = $1`, [req.user.id]);
     if (!result.rows.length) return res.status(404).json({ error: "User not found." });
 
-    const ok = await bcrypt.compare(currentPassword, result.rows[0].password_hash);
+    const ok = await verifyPassword(currentPassword, result.rows[0].password_hash);
     if (!ok) return res.status(400).json({ error: "Current password is incorrect." });
 
     const passwordHash = await hashPassword(newPassword);

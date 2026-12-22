@@ -489,4 +489,10 @@ function stagesFor(department, type) {
 
 const closedIndexFor = (department, type) => stagesFor(department, type).length - 1;
 
-module.exports = { AREAS, AREA_BY_KEY, AREA_KEYS, stagesFor, closedIndexFor, CONVEYANCING_STAGES, FUNDING_TYPES, FOLDER_FOR_CATEGORY };
+/** SQL for "this matter's Closed stage index", which differs by department. */
+const CLOSED_INDEX_SQL = `(CASE ${AREAS.flatMap((a) => [
+  ...Object.entries(a.typeStages || {}).map(([type, st]) => `WHEN m.department = '${a.key}' AND m.type = '${type.replace(/'/g, "''")}' THEN ${st.length - 1}`),
+  `WHEN m.department = '${a.key}' THEN ${a.stages.length - 1}`,
+]).join(" ")} END)`;
+
+module.exports = { AREAS, AREA_BY_KEY, AREA_KEYS, stagesFor, closedIndexFor, CONVEYANCING_STAGES, FUNDING_TYPES, FOLDER_FOR_CATEGORY, CLOSED_INDEX_SQL };

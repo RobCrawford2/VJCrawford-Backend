@@ -17,7 +17,7 @@
 const { query } = require("../db");
 const { ukToday } = require("../utils/dates");
 const { addMonths } = require("./compliance");
-const { stagesFor, AREA_BY_KEY } = require("../config/areas");
+const { stagesFor, AREA_BY_KEY, CLOSED_INDEX_SQL } = require("../config/areas");
 
 const PERIODS = { month: "This month", quarter: "Last 3 months", year: "Last 12 months" };
 const num = (v) => (v === null || v === undefined ? 0 : Number(v));
@@ -41,11 +41,19 @@ async function departmentReport(user, visibility, { department, period }) {
   const today = ukToday();
   const from = periodStart(period, today);
   const trendFrom = `${addMonths(today, -11).slice(0, 7)}-01`;
+  // Nothing in the summary looks back more than 12 months, so files closed before
+  // then (most of a firm's files, over time) are left out rather than added up.
+  const cutoff = addMonths(today, -12);
   const params = [user.firmId, ...visibility.params];
   let deptClause = "";
   if (department) { params.push(department); deptClause = `AND m.department = $${params.length}`; }
+  const scope = `m.firm_id = $1 ${visibility.clause} ${deptClause}`;
+  const n = params.length;
 
   const firm = (await query(`SELECT stale_days, file_review_months FROM firms WHERE id = $1`, [user.firmId])).rows[0];
+  // Counts across the firm are gathered once and joined on, rather than worked
+  // out file by file (which, for overdue tasks, made the database search every
+  // open task in the firm for each file).
   const matters = (await query(
     `SELECT m.id, m.reference, m.address, m.client, m.department, m.type, m.current_stage_index, m.fee_earner_id, m.funding,
             m.fee_estimate, m.costs, m.price, m.created_at,
@@ -65,7 +73,7 @@ async function departmentReport(user, visibility, { department, period }) {
      LEFT JOIN users fe ON fe.id = m.fee_earner_id
      LEFT JOIN LATERAL (
        SELECT sum(profit_costs) AS billed,
-              sum(profit_costs) FILTER (WHERE bill_date >= $${params.length + 1}::date) AS billed_in_period
+              sum(profit_costs) FILTER (WHERE bill_date >= $${n + 1}::date) AS billed_in_period
        FROM bills WHERE matter_id = m.id AND status = 'issued'
      ) b ON true
      LEFT JOIN LATERAL (
@@ -76,27 +84,32 @@ async function departmentReport(user, visibility, { department, period }) {
        SELECT max(occurred_at) AS last_activity, max(occurred_at) FILTER (WHERE type = 'stage') AS last_stage_move
        FROM activity_log WHERE matter_id = m.id
      ) a ON true
-     LEFT JOIN LATERAL (SELECT count(*) AS overdue_tasks FROM tasks WHERE matter_id = m.id AND status = 'Open' AND due_date < $${params.length + 2}::date) k ON true
-     LEFT JOIN LATERAL (SELECT count(*) AS missed_deadlines FROM deadlines WHERE matter_id = m.id AND status = 'open' AND due_date < $${params.length + 2}::date) d ON true
-     LEFT JOIN LATERAL (SELECT count(*) AS open_complaints FROM complaints WHERE matter_id = m.id AND status = 'open') c ON true
+     LEFT JOIN (SELECT matter_id, count(*) AS overdue_tasks FROM tasks WHERE status = 'Open' AND due_date < $${n + 2}::date GROUP BY matter_id) k ON k.matter_id = m.id
+     LEFT JOIN (SELECT matter_id, count(*) AS missed_deadlines FROM deadlines WHERE status = 'open' AND due_date < $${n + 2}::date GROUP BY matter_id) d ON d.matter_id = m.id
+     LEFT JOIN (SELECT matter_id, count(*) AS open_complaints FROM complaints WHERE status = 'open' AND matter_id IS NOT NULL GROUP BY matter_id) c ON c.matter_id = m.id
      LEFT JOIN LATERAL (SELECT to_char(max(reviewed_on), 'YYYY-MM-DD') AS last_review FROM file_reviews WHERE matter_id = m.id) fr ON true
-     WHERE m.firm_id = $1 ${visibility.clause} ${deptClause}`,
-    [...params, from, today]
+     WHERE ${scope}
+       AND (m.current_stage_index < ${CLOSED_INDEX_SQL}
+            OR m.updated_at >= $${n + 3}::date OR m.created_at >= $${n + 3}::date OR m.date_instructed >= $${n + 3}::date
+            OR m.actual_completion >= $${n + 3}::date OR m.actual_exchange >= $${n + 3}::date
+            OR EXISTS (SELECT 1 FROM bills rb WHERE rb.matter_id = m.id AND rb.status = 'issued' AND rb.bill_date >= $${n + 3}::date))`,
+    [...params, from, today, cutoff]
   )).rows;
 
-  // Time recorded in the period, by the person who recorded it, on these files.
-  const ids = matters.map((m) => m.id);
-  const time = ids.length ? (await query(
+  // Time recorded in the period, by the person who recorded it, on any file in scope.
+  const time = (await query(
     `SELECT te.user_id, sum(te.units) AS units, sum(te.amount) FILTER (WHERE te.billable) AS value,
             sum(te.units) FILTER (WHERE te.billable) AS chargeable_units
-     FROM time_entries te WHERE te.matter_id = ANY($1::uuid[]) AND te.work_date >= $2::date GROUP BY te.user_id`,
-    [ids, from]
-  )).rows : [];
-  const billsByMonth = ids.length ? (await query(
-    `SELECT to_char(bill_date, 'YYYY-MM') AS month, sum(profit_costs) AS billed FROM bills
-     WHERE matter_id = ANY($1::uuid[]) AND status = 'issued' AND bill_date >= $2::date GROUP BY 1`,
-    [ids, trendFrom]
-  )).rows : [];
+     FROM time_entries te JOIN matters m ON m.id = te.matter_id
+     WHERE ${scope} AND te.work_date >= $${n + 1}::date GROUP BY te.user_id`,
+    [...params, from]
+  )).rows;
+  const billsByMonth = (await query(
+    `SELECT to_char(b.bill_date, 'YYYY-MM') AS month, sum(b.profit_costs) AS billed
+     FROM bills b JOIN matters m ON m.id = b.matter_id
+     WHERE ${scope} AND b.status = 'issued' AND b.bill_date >= $${n + 1}::date GROUP BY 1`,
+    [...params, trendFrom]
+  )).rows;
 
   const staleBefore = new Date(Date.now() - firm.stale_days * 86400000);
   const reviewDueBy = addMonths(today, -firm.file_review_months);

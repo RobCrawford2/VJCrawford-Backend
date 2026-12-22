@@ -5,7 +5,7 @@ const { query, pool } = require("../db");
 const asyncHandler = require("../utils/asyncHandler");
 const { requireAuth, requireRole } = require("../middleware/auth");
 const { matterVisibilityClause, loadUserAccess, canUseDepartment } = require("../utils/permissions");
-const { AREAS, AREA_BY_KEY, stagesFor, CONVEYANCING_STAGES } = require("../config/areas");
+const { AREAS, AREA_BY_KEY, stagesFor, CONVEYANCING_STAGES, CLOSED_INDEX_SQL } = require("../config/areas");
 
 const router = express.Router();
 router.use(requireAuth); // every route below requires a valid logged-in user
@@ -151,11 +151,7 @@ async function nextReferenceNumber(db, firmId, year, prefix = "CV") {
 
 const formatReference = (year, n, prefix = "CV") => `${prefix}-${year}-${String(n).padStart(4, "0")}`;
 
-/** SQL for "this matter's Closed stage index", which differs by department. */
-const CLOSED_INDEX_SQL = `(CASE ${AREAS.flatMap((a) => [
-  ...Object.entries(a.typeStages || {}).map(([type, st]) => `WHEN m.department = '${a.key}' AND m.type = '${type.replace(/'/g, "''")}' THEN ${st.length - 1}`),
-  `WHEN m.department = '${a.key}' THEN ${a.stages.length - 1}`,
-]).join(" ")} END)`;
+
 
 /** A matter's department, type and stage names (for validating / naming stage moves). */
 async function matterStages(db, matterId) {
