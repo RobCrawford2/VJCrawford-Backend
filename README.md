@@ -130,8 +130,51 @@ one:
 DATABASE_URL=postgres://postgres:postgres@localhost:5432/vjcrawford_test npm test
 ```
 
-GitHub runs the same tests (plus a frontend build) automatically on every
+`npm run lint` checks both the server and the screens for mistakes (names
+that don't exist, unused leftovers, React hooks used wrongly).
+
+GitHub runs the tests, the lint and a frontend build automatically on every
 pull request — see `.github/workflows/ci.yml`.
+
+## How the code is organised
+
+**Server (`src/`)**
+- `app.js` / `server.js`: the web server, error alerts, start-up and migrations.
+- `routes/`: one file per area (clients, billing, compliance, quality, reports…).
+  - `routes/matters/` holds the matter routes:
+    - `shared.js`: the router and the rules every area uses, such as who can
+      see or sign off a file, and stage checks.
+    - One file per area: `core`, `drafting`, `stages`, `documents`,
+      `enquiries`, `tasks` and `items`.
+    - `index.js` loads them in the order requests are matched.
+- `services/`: larger pieces of work (department summary, CQS records,
+  ID checks, search orders).
+- `config/`: practice areas, stages, standard tasks, legal figures.
+- `reports/`: drafted letters and documents.
+- `utils/`: small shared helpers:
+  - `format.js`: money and dates.
+  - `dates.js`: UK today.
+  - `permissions.js`: who can see what.
+  - `passwords.js`: password checks, run on background threads.
+  - `alerts.js`, `editConflicts.js`.
+
+**Screens (`frontend/src/`)**
+- `App.jsx`: the main screen. It holds the signed-in user, the list of
+  files and which panel is open.
+- `App.css`: the main screens' styles.
+- `matterHelpers.jsx`: shared rules and labels (stages, checklists, what
+  needs attention, who can be assigned work).
+- `MatterDetail.jsx`: the file page.
+- `MatterForms.jsx`: new and edit-file forms.
+- `ItemForms.jsx`: forms for adding things to a file.
+- `Panels.jsx`: the top-bar side panels.
+- `Admin.jsx`: settings, staff and import.
+- One file per practice area or feature: `Billing`, `Clients`, `Diary`,
+  `Family`, `PrivateClient`, `Quality`, `Precedents` and others.
+- `format.js`: the one place dates and money are formatted.
+- Pages opened now and then are downloaded only when first opened:
+  Admin, Precedents, Compliance registers, Department summary and the CSV
+  reader.
 
 ## API overview
 

@@ -3,6 +3,7 @@ import {
   Plus, Pencil, Trash2, Download, Handshake, ListOrdered, Hourglass, Calculator, ClipboardList, Gavel, Scale, PoundSterling, Clock, Info,
 } from "lucide-react";
 import { api } from "./api";
+import { formatDay, formatMoney } from "./format";
 import { notify, confirmAction } from "./notify";
 
 /**
@@ -18,8 +19,8 @@ export const listIcon = (name, size = 13) => {
   return <Icon size={size} />;
 };
 
-const money = (v) => `£${Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "");
+const money = formatMoney;
+const fmtDate = (d) => formatDay(d, { blank: "" });
 const blankIfNull = (v) => (v === null || v === undefined ? "" : String(v));
 
 export function showFieldValue(field, v) {

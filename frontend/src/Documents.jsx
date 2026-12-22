@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Plus, FileText, Paperclip, Download, Folder, FolderOpen, FolderPlus, Pencil, Trash2, Inbox, Files, RotateCcw } from "lucide-react";
 import { api } from "./api";
+import { formatDay } from "./format";
 import { notify, confirmAction } from "./notify";
 
 /**
@@ -13,7 +14,7 @@ import { notify, confirmAction } from "./notify";
 const ALL = "all";
 const UNFILED = "unfiled";
 
-const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+const fmtDate = formatDay;
 function fmtSize(bytes) {
   if (!bytes) return "";
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;

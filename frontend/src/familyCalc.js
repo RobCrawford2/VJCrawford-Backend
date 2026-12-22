@@ -1,3 +1,4 @@
+import { formatDay } from "./format";
 /**
  * Family calculations that run on screen.
  *
@@ -133,7 +134,7 @@ export function ageOn(dob, onIso) {
   return age;
 }
 
-const fmt = (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const fmt = formatDay;
 
 /** "Needs attention" items for family matters (from their details). */
 export function familyAttention(matter, today) {

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Search, Plus, ShieldCheck, AlertTriangle, CheckCircle2, Users, ChevronRight, Trash2, UserPlus } from "lucide-react";
 import { api } from "./api";
+import { formatDay } from "./format";
 import { changedOnly, isConflict, offerReload } from "./editing";
 import { adaptClient } from "./adapters";
 import { notify, confirmAction } from "./notify";
@@ -13,7 +14,7 @@ import { CddStatus, IdCheckModal } from "./IdChecks";
  * { hidden, departmentName } and are shown that way — never their details.
  */
 
-const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+const fmtDate = formatDay;
 
 
 /* ---------------------------------------------------------------------- */

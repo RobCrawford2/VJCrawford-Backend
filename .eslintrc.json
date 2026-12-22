@@ -1,0 +1,12 @@
+{
+  "root": true,
+  "env": { "node": true, "es2022": true },
+  "parserOptions": { "ecmaVersion": 2022 },
+  "ignorePatterns": ["frontend/", "node_modules/"],
+  "rules": {
+    "no-undef": "error",
+    "no-unused-vars": ["error", { "args": "none", "caughtErrors": "none", "ignoreRestSiblings": true }],
+    "no-unreachable": "error",
+    "no-dupe-keys": "error"
+  }
+}

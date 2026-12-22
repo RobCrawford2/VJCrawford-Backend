@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Download, AlertTriangle } from "lucide-react";
 import { api } from "./api";
+import { formatDay, poundsRounded } from "./format";
 import { notify } from "./notify";
 
 /**
@@ -9,10 +10,10 @@ import { notify } from "./notify";
  * Admins see the whole firm; supervisors their team's files.
  */
 
-const money = (n) => `£${Math.round(Number(n) || 0).toLocaleString("en-GB")}`;
+const money = poundsRounded;
 const monthLabel = (ym) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateString("en-GB", { month: "short" });
 const monthLong = (ym) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
-const fmtDate = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const fmtDate = formatDay;
 const BAR = "var(--brass, #8a6d2b)";
 
 function Tile({ label, value, note, tone }) {
