@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { X, Plus, Clock, Play, Square, Download, FileText, Trash2, Pencil, Send, Ban } from "lucide-react";
 import { api } from "./api";
+import { formatDay, formatMoney } from "./format";
 import { notify, confirmAction } from "./notify";
 
 /**
@@ -11,9 +12,9 @@ import { notify, confirmAction } from "./notify";
 
 export const FUNDING_LABELS = { hourly: "Hourly rate", fixed_fee: "Fixed fee", cfa: "No win, no fee (CFA)", legal_aid: "Legal aid" };
 import { vatRate } from "./figures";
-const money = (n) => `£${Number(n || 0).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const money = (n) => formatMoney(n || 0);
 const todayStr = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
-const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
+const fmtDate = formatDay;
 export const unitsText = (units) => {
   const mins = units * 6;
   return mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h${mins % 60 ? ` ${String(mins % 60).padStart(2, "0")}m` : ""}`;

@@ -1545,7 +1545,6 @@ test("family: own stages per type, details, asset schedule with proposed split, 
   assert.ok((await request(app).get(`/matters/${injunction.id}`).set(priya)).body.details.confidentialAddress);
 });
 
-const isoIn = (days) => { const d = new Date(); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
 const binary = (res, cb) => { const c = []; res.on("data", (d) => c.push(d)); res.on("end", () => cb(null, Buffer.concat(c))); };
 
 test("employment: own stages, time limit with ACAS, awards, schedule of loss and offers lists, Word export", async () => {

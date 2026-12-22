@@ -18,8 +18,7 @@
 
 const formatDate = (d) =>
   d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" }) : null;
-const money = (n) =>
-  n === null || n === undefined || n === "" ? null : `£${Number(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const { moneyOrNull: money } = require("../utils/format");
 
 /** Merge fields: key → [label (also the placeholder text when empty), value(ctx)]. */
 const FIELDS = {

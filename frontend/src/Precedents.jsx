@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { X, FileText, Percent, CheckCircle2, AlertTriangle, History, Pencil, Plus, RotateCcw, BookOpen } from "lucide-react";
 import { api } from "./api";
+import { formatDay, pounds, todayISO } from "./format";
 import { notify, confirmAction } from "./notify";
 
 /**
@@ -10,10 +11,10 @@ import { notify, confirmAction } from "./notify";
  *   (ReviewsDueList, for the Tasks & reminders panel, is in PrecedentReviews.jsx)
  */
 
-const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+const fmtDate = formatDay;
 const fmtWhen = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "");
-const money = (n) => `£${Number(n).toLocaleString("en-GB")}`;
-const todayIso = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
+const money = pounds;
+const todayIso = todayISO;
 
 function figureSummary(f, value = f.value) {
   if (value === null || value === undefined) return "—";

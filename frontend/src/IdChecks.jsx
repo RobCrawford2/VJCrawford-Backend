@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ShieldCheck, AlertTriangle, Clock, Send, FileCheck2, X, Plug } from "lucide-react";
 import { api } from "./api";
+import { formatDay, todayISO } from "./format";
 import { notify, confirmAction } from "./notify";
 
 /**
@@ -10,8 +11,7 @@ import { notify, confirmAction } from "./notify";
  *   the client is then due a re-check after the firm's period.
  */
 
-const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
-const todayISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+const fmtDate = formatDay;
 const inAMonth = () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return d.toLocaleDateString("en-CA", { timeZone: "Europe/London" }); };
 
 export const RISK_LABELS = { low: "Low risk", medium: "Medium risk", high: "High risk" };

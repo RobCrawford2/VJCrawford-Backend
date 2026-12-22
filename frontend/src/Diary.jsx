@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Plus, Calendar, CheckCircle2, RotateCcw, Trash2, AlertTriangle, Gavel } from "lucide-react";
 import { api } from "./api";
+import { formatDay } from "./format";
 import { notify } from "./notify";
 import { areaOf, areaName } from "./areas";
 
@@ -15,7 +16,7 @@ export const KIND_LABELS = { hearing: "Hearing", limitation: "Limitation", court
 
 const todayStr = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
 export const daysUntil = (date) => Math.round((new Date(`${date}T00:00:00Z`) - new Date(`${todayStr()}T00:00:00Z`)) / 86400000);
-const fmt = (d) => (d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "—");
+const fmt = (d) => formatDay(d, { weekday: true });
 
 /** Works a due date out from a starting date and a rule ({ years, months, weeks, days, endOfMonth }). */
 export function computeDue(base, rule) {

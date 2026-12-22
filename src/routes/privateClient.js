@@ -60,7 +60,7 @@ async function findProbate(req, res) {
 const log = (matterId, userId, type, msg) =>
   query(`INSERT INTO activity_log (matter_id, user_id, type, text) VALUES ($1,$2,$3,$4)`, [matterId, userId, type, msg]);
 
-const money = (v) => `£${Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const { money } = require("../utils/format");
 
 /** Loads what a private client matter's screen needs (added to the matter detail). */
 async function privateClientDetail(matter) {

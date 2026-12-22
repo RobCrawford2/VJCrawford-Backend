@@ -17,7 +17,7 @@ const { providerFor } = require("../integrations/searchProviders");
 const { PRODUCT_BY_CODE } = require("../integrations/searchProviders/catalogue");
 const { ukToday } = require("../utils/workingDays");
 
-const round2 = (v) => Math.round(Number(v) * 100) / 100;
+const { round2 } = require("../utils/format");
 
 function logEvent(db, provider, direction, orderId, summary, payload) {
   return db.query(

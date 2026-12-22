@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
-import { ShieldCheck, AlertTriangle, ClipboardCheck, Building2, MessageSquareWarning, GraduationCap, BookOpen, X, Plus, ExternalLink, Trash2 } from "lucide-react";
+import React, { useState } from "react";
+import { ShieldCheck, AlertTriangle, ClipboardCheck, Building2, MessageSquareWarning, ExternalLink } from "lucide-react";
 import { api } from "./api";
-import { notify, confirmAction } from "./notify";
+import { formatDay, todayISO } from "./format";
+import { notify } from "./notify";
 
 /**
  * Records the Conveyancing Quality Scheme (CQS) expects:
@@ -11,8 +12,8 @@ import { notify, confirmAction } from "./notify";
  *   qualityAttention     lines for the needs-attention list
  */
 
-export const todayISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
-export const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+export { todayISO };
+export const fmtDate = formatDay;
 export const LEVELS = { low: "Low", medium: "Medium", high: "High" };
 export const STATUS_LABELS = { open: "Open", resolved: "Resolved", ombudsman: "Referred to the Legal Ombudsman", closed: "Closed" };
 export const muted = { fontSize: 12, color: "var(--slate)" };

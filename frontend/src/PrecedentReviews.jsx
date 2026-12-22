@@ -1,7 +1,8 @@
+import { formatDay } from "./format";
 import React from "react";
 import { FileText, Percent } from "lucide-react";
 
-const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+const fmtDate = formatDay;
 
 /** Reviews due (for the Tasks & reminders panel). */
 export function ReviewsDueList({ items, onOpen }) {

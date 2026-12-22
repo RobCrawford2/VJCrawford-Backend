@@ -16,8 +16,7 @@ const DEFAULT_VAT_PERCENT = 20; // used only if no rate is passed in (see config
 
 const formatDate = (d) =>
   d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" }) : null;
-const money = (n) =>
-  n === null || n === undefined || n === "" ? null : `£${Number(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const { moneyOrNull: money } = require("../utils/format");
 const num = (n) => (n === null || n === undefined || n === "" ? 0 : Number(n));
 
 function runs(parts, opts = {}) {
@@ -108,7 +107,6 @@ function completionStatement(ctx) {
   const c = costLines(m, ctx.vatPercent);
   const rows = [];
   const add = (label, amount, opts = {}) => rows.push({ label, amount, ...opts });
-  const sign = (v) => (v < 0 ? `(${money(-v)})` : money(v));
   let balance = 0;
 
   if (m.type === "Purchase") {

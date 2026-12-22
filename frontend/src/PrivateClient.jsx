@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Pencil, Trash2, X, Download, Lock, Search, Landmark, Calculator, Archive } from "lucide-react";
 import { api } from "./api";
+import { formatDay, formatMoney, todayISO } from "./format";
 import { isSupportStaff } from "./session";
 import { notify, confirmAction } from "./notify";
 
@@ -12,9 +13,8 @@ import { notify, confirmAction } from "./notify";
  *   SafeCustodyPanel  the firm's whole safe custody register
  */
 
-const fmtDate = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
-const money = (v) => (v === null || v === undefined || v === "" ? "—" : `£${Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-const todayISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
+const fmtDate = formatDay;
+const money = (v) => formatMoney(v, { blank: "—" });
 const blankIfNull = (v) => (v === null || v === undefined ? "" : String(v));
 
 export const PROBATE = "Probate / estate administration";

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Plus, Pencil, Trash2, Download, Baby, Calculator, Scale, CalendarClock } from "lucide-react";
 import { api } from "./api";
+import { formatDay, formatMoney } from "./format";
 import { notify, confirmAction } from "./notify";
 import { childMaintenance, divorceDates, ageOn, daysBetween } from "./familyCalc";
 
@@ -11,8 +12,8 @@ import { childMaintenance, divorceDates, ageOn, daysBetween } from "./familyCalc
  *   DivorceDatesCard   when the conditional and final orders can be applied for
  */
 
-const money = (v) => (v === null || v === undefined || v === "" ? "—" : `${Number(v) < 0 ? "−" : ""}£${Math.abs(Number(v)).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+const money = (v) => formatMoney(v, { blank: "—" });
+const fmtDate = formatDay;
 const todayISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/London" });
 const blankIfNull = (v) => (v === null || v === undefined ? "" : String(v));
 

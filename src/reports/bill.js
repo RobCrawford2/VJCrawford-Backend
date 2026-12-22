@@ -9,7 +9,7 @@ const {
 } = require("docx");
 
 const FONT = "Calibri";
-const money = (n) => `£${Number(n).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const { money } = require("../utils/format");
 const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) : "");
 const hours = (units) => `${Math.floor(units / 10)}h ${String((units % 10) * 6).padStart(2, "0")}m`;
 

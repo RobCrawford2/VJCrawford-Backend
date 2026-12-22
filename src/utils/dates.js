@@ -7,4 +7,7 @@ function ukToday() {
   return UK_DATE.format(new Date());
 }
 
-module.exports = { ukToday };
+/** A YYYY-MM-DD date as sent by the screens. */
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+module.exports = { ukToday, DATE_RE };

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { X, Send, RefreshCw, CheckCircle2, AlertTriangle, Plug, Sparkles } from "lucide-react";
 import { api } from "./api";
+import { formatDay, formatMoney } from "./format";
 import { notify } from "./notify";
 
 /**
@@ -10,8 +11,8 @@ import { notify } from "./notify";
  *   SearchProviderSetting  Settings: which provider the firm uses, and whether it's connected
  */
 
-const money = (v) => `£${Number(v).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const fmtDate = (d) => (d ? new Date(`${String(d).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "—");
+const money = formatMoney;
+const fmtDate = formatDay;
 const ORDER_STATUS = {
   submitted: ["Ordered", "setup"], in_progress: ["In progress", "progress"], partly_complete: ["Some results back", "progress"],
   complete: ["All results back", "closed"], failed: ["Failed", "issue"], cancelled: ["Cancelled", "setup"],

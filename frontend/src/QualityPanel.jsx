@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ShieldCheck, AlertTriangle, ClipboardCheck, Building2, MessageSquareWarning, GraduationCap, BookOpen, X, Plus, ExternalLink, Trash2 } from "lucide-react";
+import { ShieldCheck, AlertTriangle, ClipboardCheck, MessageSquareWarning, GraduationCap, BookOpen, X, Plus, ExternalLink, Trash2 } from "lucide-react";
 import { api } from "./api";
 import { notify, confirmAction } from "./notify";
 
