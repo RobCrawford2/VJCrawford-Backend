@@ -80,6 +80,7 @@ app.use("/integrations", require("./routes/searchOrders").webhookRouter);
 app.use("/safe-custody", require("./routes/privateClient").custodyRouter);
 app.use("/time", require("./routes/billing").timeRouter);
 app.use("/compliance", require("./routes/compliance"));
+app.use("/quality", require("./routes/quality"));
 
 app.use((req, res) => {
   res.status(404).json({ error: "Not found." });

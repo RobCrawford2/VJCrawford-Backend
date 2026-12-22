@@ -34,6 +34,10 @@ async function setDepartments(db, userId, departments) {
   if (departments.length) {
     await db.query(`INSERT INTO user_departments (user_id, department) SELECT $1, unnest($2::text[])`, [userId, departments]);
   }
+  // Conveyancing staff need the CQS mandatory training (a supervisor can change this on the Compliance screen).
+  if (departments.includes("conveyancing")) {
+    await db.query(`UPDATE users SET cqs_training_required = true WHERE id = $1 AND role <> 'admin'`, [userId]);
+  }
 }
 
 /** Runs fn(client) in a transaction, so a staff change is saved completely or not at all. */

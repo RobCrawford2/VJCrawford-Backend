@@ -28,6 +28,7 @@ import { InsightCards, ListTab, listIcon } from "./Practice";
 import { taskAction } from "./taskActions";
 import { SearchOrdering, SearchProviderSetting } from "./SearchOrders";
 import { IdCheckSettings, cddAttention } from "./IdChecks";
+import { QualityPanel, OtherSideCheckCard, FileReviewCard, qualityAttention } from "./Quality";
 import { TimeTab, TimesheetPanel, TimerChip, RecordTimerModal, FUNDING_LABELS } from "./Billing";
 import { api, setAuthToken, getStoredToken, setUnauthorizedHandler } from "./api";
 import { adaptMatter, adaptTaskRow, userName, toApiNewMatter, toApiMatterPatch } from "./adapters";
@@ -364,6 +365,7 @@ function needsAttention(matter, staleDays = 14) {
     else if (b.percentOfEstimate !== null && b.percentOfEstimate >= 75 && b.funding === "hourly") reasons.push(`Costs have reached ${b.percentOfEstimate}% of the estimate — consider updating the client`);
   }
   if (open && matter.department !== "crime") reasons.push(...(matter.clients || []).map(cddAttention).filter(Boolean));
+  if (open) reasons.push(...qualityAttention(matter, matter.currentStageIndex < EXCHANGE_INDEX));
   if (isConveyancing(matter)) reasons.push(...conveyancingAttention(matter, today));
   if (matter.department === "family" && open) reasons.push(...familyAttention(matter, todayISO()));
   if (open && matter.serverAttention) reasons.push(...matter.serverAttention);
@@ -371,7 +373,7 @@ function needsAttention(matter, staleDays = 14) {
   if (overdueTasks.length) reasons.push(`${overdueTasks.length} task${overdueTasks.length === 1 ? "" : "s"} overdue`);
   if (open) {
     const idle = daysSince(lastActivityDate(matter));
-    if (idle !== null && idle >= staleDays) reasons.push(`No activity logged for ${idle} days — file review due`);
+    if (idle !== null && idle >= staleDays) reasons.push(`No activity logged for ${idle} days — check the file is moving`);
   }
   return reasons;
 }
@@ -536,6 +538,7 @@ export default function App() {
   const [showImport, setShowImport] = useState(false);
   const [showStaff, setShowStaff] = useState(false);
   const [showUndertakings, setShowUndertakings] = useState(false);
+  const [showQuality, setShowQuality] = useState(false);
   const [showSafeCustody, setShowSafeCustody] = useState(false);
   // A task picked in the firm-wide task list: the matter opens where it's done (see MatterDetail).
   const [pendingTask, setPendingTask] = useState(null);
@@ -1960,6 +1963,9 @@ export default function App() {
           <button className="ac-iconbtn ac-topbtn" onClick={() => setShowUndertakings(true)} title="Undertakings register">
             <Gavel size={17} /><span className="lbl">Undertakings</span>
           </button>
+          <button className="ac-iconbtn ac-topbtn" onClick={() => setShowQuality(true)} title="Compliance: file reviews, complaints, training, policies and risks (CQS)">
+            <ShieldCheck size={17} /><span className="lbl">Compliance</span>
+          </button>
           {authUser.role === "admin" && (
             <button className="ac-iconbtn ac-topbtn" onClick={() => setShowStaff(true)} title="Staff">
               <Users size={17} /><span className="lbl">Staff</span>
@@ -2352,6 +2358,10 @@ export default function App() {
         />
       )}
       {showSafeCustody && <SafeCustodyPanel onClose={() => setShowSafeCustody(false)} onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); }} />}
+      {showQuality && (
+        <QualityPanel users={users} onClose={() => setShowQuality(false)}
+          onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); setShowQuality(false); }} />
+      )}
       {showUndertakings && (
         <UndertakingsPanel
           onClose={() => setShowUndertakings(false)}
@@ -3553,6 +3563,8 @@ function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSet
 
             <MatterClientsCard matter={matter} users={users} onChanged={onMatterChanged} onOpenClient={onOpenClient} />
 
+            <FileReviewCard matter={matter} users={users} onChanged={onMatterChanged} />
+
             {isPrivateClient(matter) && <SafeCustodyCard matter={matter} onChanged={onMatterChanged} />}
 
             {conv && <PropertyViewCard key={matter.id} address={matter.address} />}
@@ -3582,6 +3594,8 @@ function MatterDetail({ matter, allMatters, settings, onImportOutlook, onOpenSet
               {conv && <div className="ac-kv"><span className="k">Estate agent</span><span className="v">{matter.parties.estateAgent || "—"}</span></div>}
               {conv && <div className="ac-kv"><span className="k">Lender</span><span className="v">{matter.parties.lender || "—"}</span></div>}
             </div>
+
+            <OtherSideCheckCard matter={matter} onChanged={onMatterChanged} />
 
             <PartiesCard matter={matter} onChanged={onMatterChanged} onDelete={(p) => onDeleteItem("parties", p, `${p.role.toLowerCase()} “${p.name}”`)} />
 

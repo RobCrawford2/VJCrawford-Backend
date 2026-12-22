@@ -178,6 +178,7 @@ export function adaptMatter(m, users) {
     lists: m.lists || [],
     insights: m.insights || [],
     serverAttention: m.serverAttention || [],
+    quality: m.quality || null,
     // Family (see Family.jsx).
     children: m.children || [],
     familyAssets: m.familyAssets || null,

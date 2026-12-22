@@ -76,6 +76,9 @@ async function runSeed(pool, { password = "password123" } = {}) {
        SELECT id, 'conveyancing' FROM users WHERE firm_id = $1 AND id <> $2 AND role <> 'admin'`,
       [firm.id, priya.id]
     );
+    await client.query(
+      `UPDATE users SET cqs_training_required = true WHERE id IN (SELECT user_id FROM user_departments WHERE department = 'conveyancing')`
+    );
     await client.query(`INSERT INTO user_departments (user_id, department) VALUES ($1, 'family')`, [priya.id]);
     // Emma runs Wills, Trusts & Probate.
     const emma = (await client.query(
