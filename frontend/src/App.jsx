@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, Suspense } from "react";
 import {
   Search, Plus, FileText, Mail, Calendar, Users, ChevronRight, ChevronLeft,
   X, Check, Building2, Clock, ArrowLeft, PoundSterling, Home as HomeIcon,
@@ -6,7 +6,6 @@ import {
   ShieldCheck, FileSearch, FileSignature, Stamp, AlertTriangle, Link2, Gavel,
   Settings as SettingsIcon, BookOpen, Copy, CheckCircle2, Download, Plug, Bell, ListChecks, LogOut, Lock, Upload, Mic, Pencil, Trash2, Eye, EyeOff, Folder, Archive, BarChart3
 } from "lucide-react";
-import Papa from "papaparse";
 import Login from "./Login";
 import { APP_NAME, APP_TAGLINE } from "./brand";
 import { DictTextarea, DictationContext, dictationSupported } from "./Dictation";
@@ -14,7 +13,7 @@ import { notify, confirmAction, Notifications } from "./notify";
 import { calculateSdlt, BUYER_TYPES, ratesAsOf } from "./sdlt";
 import { setFigures, vatRate } from "./figures";
 import { setCurrentRole } from "./session";
-import { PrecedentsPanel, ReviewsDueList } from "./Precedents";
+import { ReviewsDueList } from "./PrecedentReviews";
 import { CONVEYANCING_STAGES, registerAreas, areaOf, areaName, allAreas, isConveyancing, isPrivateClient, isProbate, stagesOf, closedIndexOf, isClosed, describeLabel, partyRoles } from "./areas";
 import { ClientsPanel, MatterClientsCard, PartiesCard, ClientSearch, ConflictCheckStep, conflictStepProblem } from "./Clients";
 import { DiaryTab, DiaryCard, DiaryPanel, urgency, daysUntil } from "./Diary";
@@ -28,8 +27,19 @@ import { InsightCards, ListTab, listIcon } from "./Practice";
 import { taskAction } from "./taskActions";
 import { SearchOrdering, SearchProviderSetting } from "./SearchOrders";
 import { IdCheckSettings, cddAttention } from "./IdChecks";
-import { QualityPanel, OtherSideCheckCard, FileReviewCard, qualityAttention } from "./Quality";
-import { DepartmentReportPanel } from "./DepartmentReport";
+import { OtherSideCheckCard, FileReviewCard, qualityAttention } from "./Quality";
+
+// Whole-screen pages most people open now and then: downloaded only when first
+// opened, so the system starts faster.
+const PrecedentsPanel = lazy(() => import("./Precedents").then((m) => ({ default: m.PrecedentsPanel })));
+const QualityPanel = lazy(() => import("./QualityPanel").then((m) => ({ default: m.QualityPanel })));
+const DepartmentReportPanel = lazy(() => import("./DepartmentReport").then((m) => ({ default: m.DepartmentReportPanel })));
+const loadCsv = () => import("papaparse").then((m) => m.default);
+/** Shown for the moment a page is downloading. */
+const PanelLoading = () => (
+  <div className="ac-overlay center"><div className="ac-modal" style={{ textAlign: "center", color: "var(--slate)" }}>Loading…</div></div>
+);
+import { changedOnly, isConflict, offerReload } from "./editing";
 import { TimeTab, TimesheetPanel, TimerChip, RecordTimerModal, FUNDING_LABELS } from "./Billing";
 import { api, setAuthToken, getStoredToken, setUnauthorizedHandler } from "./api";
 import { adaptMatter, adaptTaskRow, userName, toApiNewMatter, toApiMatterPatch } from "./adapters";
@@ -1169,11 +1179,15 @@ export default function App() {
   // Save a few matter fields directly (API field names) — e.g. file notes on blur.
   async function saveMatterFields(id, patch) {
     try {
-      await api.updateMatter(id, patch);
+      // File notes: warn rather than overwrite if someone else changed them meanwhile.
+      const current = selectedDetail && selectedDetail.id === id ? selectedDetail : null;
+      const body = current && "notes" in patch ? { ...patch, expected: { notes: current.notes } } : patch;
+      await api.updateMatter(id, body);
       await afterMutation();
       return true;
     } catch (err) {
-      notify(err.message || "Couldn't save that change.");
+      if (isConflict(err)) await offerReload(err, afterMutation);
+      else notify(err.message || "Couldn't save that change.");
       return false;
     }
   }
@@ -1189,11 +1203,17 @@ export default function App() {
         const removed = [...before].filter((x) => !after.has(x));
         await Promise.all([...added.map((linkedId) => api.linkMatter(id, linkedId)), ...removed.map((linkedId) => api.unlinkMatter(id, linkedId))]);
       }
-      await api.updateMatter(id, toApiMatterPatch(patch));
+      const { linkedMatterIds, ...fields } = patch;
+      const current = selectedDetail && selectedDetail.id === id ? selectedDetail : matters.find((m) => m.id === id);
+      // Only what this person changed is saved, checked against the file as they opened it.
+      const before = current ? toApiMatterPatch(Object.fromEntries(Object.keys(fields).map((k) => [k, current[k]]))) : {};
+      const body = current ? changedOnly(toApiMatterPatch(fields), before) : toApiMatterPatch(fields);
+      if (body) await api.updateMatter(id, body);
       await afterMutation();
       setShowEditMatter(false);
     } catch (err) {
-      notify(err.message || "Couldn't save those changes.");
+      if (isConflict(err)) { if (await offerReload(err, afterMutation)) setShowEditMatter(false); }
+      else notify(err.message || "Couldn't save those changes.");
     }
   }
 
@@ -2293,7 +2313,7 @@ export default function App() {
         />
       )}
       {showPrecedents && (
-        <PrecedentsPanel
+        <Suspense fallback={<PanelLoading />}><PrecedentsPanel
           focus={showPrecedents.focus}
           onClose={() => setShowPrecedents(null)}
           onChanged={() => {
@@ -2301,7 +2321,7 @@ export default function App() {
             // Pick up new legal figures (VAT, SDLT) for the screens' calculations.
             api.getFirmSettings().then((s) => setFigures(s.figures)).catch(() => {});
           }}
-        />
+        /></Suspense>
       )}
       {showSettings && (
         <SettingsPanel
@@ -2366,12 +2386,12 @@ export default function App() {
       )}
       {showSafeCustody && <SafeCustodyPanel onClose={() => setShowSafeCustody(false)} onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); }} />}
       {showDeptReport && (
-        <DepartmentReportPanel onClose={() => setShowDeptReport(false)}
-          onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); setShowDeptReport(false); }} />
+        <Suspense fallback={<PanelLoading />}><DepartmentReportPanel onClose={() => setShowDeptReport(false)}
+          onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); setShowDeptReport(false); }} /></Suspense>
       )}
       {showQuality && (
-        <QualityPanel users={users} onClose={() => setShowQuality(false)}
-          onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); setShowQuality(false); }} />
+        <Suspense fallback={<PanelLoading />}><QualityPanel users={users} onClose={() => setShowQuality(false)}
+          onOpenMatter={(id) => { setSelectedId(id); setActiveTab("overview"); setShowQuality(false); }} /></Suspense>
       )}
       {showUndertakings && (
         <UndertakingsPanel
@@ -5619,7 +5639,8 @@ const IMPORT_TEMPLATE_EXAMPLE = [
 ];
 const MAX_IMPORT_ROWS = 1000;
 
-function downloadImportTemplate() {
+async function downloadImportTemplate() {
+  const Papa = await loadCsv();
   const csv = Papa.unparse([IMPORT_TEMPLATE_HEADERS, IMPORT_TEMPLATE_EXAMPLE]);
   const url = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a");
@@ -5646,7 +5667,7 @@ function ImportMattersForm({ onClose, onImported }) {
       setError("Please choose a .csv file. In Excel: File → Save As → \"CSV UTF-8 (Comma delimited)\".");
       return;
     }
-    Papa.parse(file, {
+    loadCsv().then((Papa) => Papa.parse(file, {
       header: true,
       skipEmptyLines: "greedy",
       transformHeader: (h) => h.replace(/^\ufeff/, "").trim(),
@@ -5665,7 +5686,7 @@ function ImportMattersForm({ onClose, onImported }) {
         }
       },
       error: () => setError("Couldn't read that file."),
-    });
+    })).catch(() => setError("Couldn't open the CSV reader — check your connection and try again."));
   }
 
   async function runImport() {

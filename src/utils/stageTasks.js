@@ -43,8 +43,8 @@ async function assigneeFor(db, matter, role, fallbackUserId) {
  * Adds the standard tasks for `stageIndex` (default: the matter's current
  * stage) unless that stage has had them already. Returns the tasks added.
  */
-async function addStageTasks(db, matterId, userId, stageIndex = null) {
-  const m = (await db.query(
+async function addStageTasks(db, matterId, userId, stageIndex = null, row = null) {
+  const m = row || (await db.query(
     `SELECT id, firm_id, department, type, fee_earner_id, current_stage_index, task_stages_added FROM matters WHERE id = $1`,
     [matterId]
   )).rows[0];

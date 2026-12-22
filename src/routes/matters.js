@@ -26,6 +26,7 @@ const { practiceDetail } = require("./lists");
 const { searchOrdersFor } = require("./searchOrders");
 const { cddBlockers, uncheckedClients } = require("../services/cdd");
 const { otherSideBlockers, matterQuality } = require("../services/quality");
+const { findConflict } = require("../utils/editConflicts");
 const { PRECEDENTS } = require("../reports/letters");
 const { vatPercent, precedentWording, precedentReviewWarning } = require("../services/compliance");
 const { addStageTasks, standardTasksFor } = require("../utils/stageTasks");
@@ -44,11 +45,11 @@ function logActivity(client, matterId, userId, type, text) {
  * to read and reason about, and each of these hits an indexed matter_id
  * column so it's cheap even on a large caseload.
  */
-async function loadMatterDetail(matterId, user) {
+async function loadMatterDetail(matterId, user, row = null) {
   // Linked matters are only shown if the user could open them.
   const linkVisibility = matterVisibilityClause(user, 2);
   const [matter, documents, emails, enquiries, searches, undertakings, tasks, activity, links, replies, comments, bank, clients, parties, deadlines, folders] = await Promise.all([
-    query(`SELECT * FROM matters WHERE id = $1`, [matterId]),
+    row ? { rows: [row] } : query(`SELECT * FROM matters WHERE id = $1`, [matterId]),
     query(`SELECT * FROM documents WHERE matter_id = $1 ORDER BY doc_date DESC NULLS LAST, created_at DESC`, [matterId]),
     query(`SELECT * FROM emails WHERE matter_id = $1 ORDER BY email_date DESC, created_at DESC`, [matterId]),
     query(`SELECT * FROM enquiries WHERE matter_id = $1 ORDER BY number ASC`, [matterId]),
@@ -664,27 +665,42 @@ router.get("/document-templates", (req, res) => res.json(TEMPLATE_LIST));
 router.get(
   "/:id",
   asyncHandler(async (req, res) => {
-    if (!(await assertMatterVisible(req, res, req.params.id))) return;
-    await ensureFolders({ query }, req.params.id);
-    await addStageTasks({ query }, req.params.id, req.user.id);
-    const detail = await loadMatterDetail(req.params.id, req.user);
-    if (!detail) return res.status(404).json({ error: "Matter not found." });
-    const [pending, canSign, requireSignoff] = await Promise.all([
+    // One read for the matter (if the user can see it), the firm's settings and whether
+    // the user can sign off on it, instead of a separate query for each.
+    const visibility = matterVisibilityClause(req.user, 5);
+    const head = (await query(
+      `SELECT m.*, ${SIGNOFF_CLAUSE(3)} AS can_sign_off,
+              f.require_stage_signoff, f.file_review_months, f.cqs_training_months, f.require_other_side_check
+       FROM matters m LEFT JOIN users fe ON fe.id = m.fee_earner_id JOIN firms f ON f.id = m.firm_id
+       WHERE m.id = $1 AND m.firm_id = $2 ${visibility.clause}`,
+      [req.params.id, req.user.firmId, req.user.role, req.user.id, ...visibility.params]
+    )).rows[0];
+    if (!head) return res.status(404).json({ error: "Matter not found." });
+    const { can_sign_off: canSign, require_stage_signoff: requireSignoff, file_review_months, cqs_training_months, require_other_side_check, ...row } = head;
+    // First opening only: set up the standard folders and this stage's tasks (then re-read).
+    const needsSetup = !row.folders_ready || !(row.task_stages_added || []).includes(row.current_stage_index);
+    if (needsSetup) {
+      await ensureFolders({ query }, req.params.id, row);
+      await addStageTasks({ query }, req.params.id, req.user.id, null, row);
+    }
+    const fresh = needsSetup ? null : row;
+    const [detail, pending, quality] = await Promise.all([
+      loadMatterDetail(req.params.id, req.user, fresh),
       query(
         `SELECT r.*, u.name AS requested_by_name FROM stage_requests r LEFT JOIN users u ON u.id = r.requested_by
          WHERE r.matter_id = $1 AND r.status = 'pending'`,
         [req.params.id]
       ),
-      canSignOff(req.user, req.params.id),
-      firmRequiresSignoff(req.user.firmId),
+      matterQuality(req.user, row, { file_review_months, cqs_training_months, require_other_side_check }),
     ]);
+    if (!detail) return res.status(404).json({ error: "Matter not found." });
     res.json({
       ...detail,
       pendingStageRequest: pending.rows[0] || null,
       canSignOffStages: canSign,
-      canReassign: await canReassign(req.user, req.params.id),
-      stageMovesNeedSignoff: requireSignoff && !canSign,
-      quality: await matterQuality(req.user, (await query(`SELECT * FROM matters WHERE id = $1`, [req.params.id])).rows[0]),
+      canReassign: req.user.role === "admin" || (req.user.role === "supervisor" && canSign),
+      stageMovesNeedSignoff: (requireSignoff ?? true) && !canSign,
+      quality,
     });
   })
 );
@@ -975,6 +991,15 @@ router.patch(
     if (req.body.sdltBuyerType && !["standard", "first_time", "additional"].includes(req.body.sdltBuyerType)) {
       return res.status(400).json({ error: "sdltBuyerType must be standard, first_time or additional." });
     }
+    if (req.body.expected) {
+      // Someone else may have changed these fields since this person opened the file.
+      const current = (await query(
+        `SELECT m.*, u.name AS last_edited_by_name FROM matters m LEFT JOIN users u ON u.id = m.last_edited_by WHERE m.id = $1`,
+        [req.params.id]
+      )).rows[0];
+      const conflict = findConflict(current, req.body, PATCHABLE_FIELDS);
+      if (conflict) return res.status(409).json(conflict);
+    }
     for (const [bodyKey, column] of Object.entries(PATCHABLE_FIELDS)) {
       if (bodyKey in req.body) {
         params.push(JSON_FIELDS.has(bodyKey) ? JSON.stringify(req.body[bodyKey]) : blankToNull(bodyKey, req.body[bodyKey]));
@@ -982,6 +1007,8 @@ router.patch(
       }
     }
     if (!setClauses.length) return res.status(400).json({ error: "No recognised fields to update." });
+    params.push(req.user.id);
+    setClauses.push(`last_edited_by = $${params.length}`, "last_edited_at = now()");
 
     params.push(req.params.id);
     const result = await query(

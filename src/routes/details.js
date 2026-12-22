@@ -4,6 +4,7 @@
  * fields; a blank value clears it.
  */
 const express = require("express");
+const { findConflict } = require("../utils/editConflicts");
 const { query } = require("../db");
 const asyncHandler = require("../utils/asyncHandler");
 const { requireAuth } = require("../middleware/auth");
@@ -50,24 +51,33 @@ router.patch(
   "/:id/details",
   asyncHandler(async (req, res) => {
     const v = matterVisibilityClause(req.user, 3);
-    const m = (await query(`SELECT m.id, m.department, m.type, m.details FROM matters m WHERE m.id = $1 AND m.firm_id = $2 ${v.clause}`,
+    const m = (await query(
+      `SELECT m.id, m.department, m.type, m.details, m.last_edited_at, u.name AS last_edited_by_name
+       FROM matters m LEFT JOIN users u ON u.id = m.last_edited_by WHERE m.id = $1 AND m.firm_id = $2 ${v.clause}`,
       [req.params.id, req.user.firmId, ...v.params])).rows[0];
     if (!m) return res.status(404).json({ error: "Matter not found." });
     const fields = detailFieldsFor(m.department, m.type);
     if (!fields.length) return res.status(400).json({ error: "There are no extra details for this kind of matter." });
     const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
-    const next = { ...(m.details || {}) };
-    let changed = 0;
+    const conflict = findConflict({ ...(m.details || {}), last_edited_at: m.last_edited_at, last_edited_by_name: m.last_edited_by_name },
+      body, Object.fromEntries(fields.map((f) => [f.key, f.key])));
+    if (conflict) return res.status(409).json(conflict);
+    const set = {};
+    const cleared = [];
     for (const field of fields) {
       if (!Object.hasOwn(body, field.key)) continue;
       const [value, error] = cleanDetail(field, body[field.key]);
       if (error) return res.status(400).json({ error });
-      if (value === null) delete next[field.key];
-      else next[field.key] = value;
-      changed++;
+      if (value === null) cleared.push(field.key);
+      else set[field.key] = value;
     }
-    if (!changed) return res.status(400).json({ error: "No recognised fields to update." });
-    const r = await query(`UPDATE matters SET details = $2::jsonb WHERE id = $1 RETURNING details`, [m.id, JSON.stringify(next)]);
+    if (!Object.keys(set).length && !cleared.length) return res.status(400).json({ error: "No recognised fields to update." });
+    // Merge in the database, so two people saving different fields at once both keep their changes.
+    const r = await query(
+      `UPDATE matters SET details = (COALESCE(details, '{}'::jsonb) || $2::jsonb) - $3::text[], last_edited_by = $4, last_edited_at = now()
+       WHERE id = $1 RETURNING details`,
+      [m.id, JSON.stringify(set), cleared, req.user.id]
+    );
     await query(`INSERT INTO activity_log (matter_id, user_id, type, text) VALUES ($1,$2,'edit',$3)`, [m.id, req.user.id, `${m.type} details updated`]);
     res.json(r.rows[0].details);
   })
